@@ -18,6 +18,9 @@ final class NativeApps: NativeSearchPage {
     enum Filter { case all, attention, updates, pending, failed }
     var filter = Filter.all
     private var menuKey = ""
+    private let refreshButton = UIButton(type: .system)
+    private let refreshButtonSize: CGFloat = 52
+    private let refreshButtonMargin: CGFloat = 12
     init(_ model: AppModel) { super.init(model, title: "ssstore") }
     required init?(coder: NSCoder) { fatalError() }
     func showApplications(_ filter: Filter = .all) {
@@ -27,23 +30,62 @@ final class NativeApps: NativeSearchPage {
     override func viewDidLoad() {
         super.viewDidLoad(); search.searchBar.placeholder = "搜索应用或 Bundle ID"
         navigationItem.leftBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in guard let self else { return }; sheet(NativeSettings(model)) })
+        var configuration: UIButton.Configuration
+        if #available(iOS 26.0, *) { configuration = .prominentGlass() }
+        else { configuration = .filled() }
+        configuration.image = UIImage(systemName: "arrow.triangle.2.circlepath")
+        configuration.cornerStyle = .capsule
+        configuration.baseBackgroundColor = .systemBlue
+        refreshButton.configuration = configuration
+        refreshButton.accessibilityLabel = "刷新应用"
+        refreshButton.translatesAutoresizingMaskIntoConstraints = false
+        refreshButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            Task { await self.model.refreshApps() }
+        }, for: .touchUpInside)
+        tableView.contentInset.bottom += refreshButtonSize + 2 * refreshButtonMargin
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard refreshButton.superview == nil, let container = navigationController?.view else { return }
+        let safeArea = container.safeAreaLayoutGuide
+        refreshButton.isHidden = search.isActive
+        container.addSubview(refreshButton)
+        NSLayoutConstraint.activate([
+            refreshButton.widthAnchor.constraint(equalToConstant: refreshButtonSize),
+            refreshButton.heightAnchor.constraint(equalTo: refreshButton.widthAnchor),
+            refreshButton.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: -20),
+            refreshButton.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor, constant: -refreshButtonMargin),
+        ])
+    }
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        refreshButton.removeFromSuperview()
+    }
+    override func didPresentSearchController(_ searchController: UISearchController) {
+        super.didPresentSearchController(searchController)
+        refreshButton.isHidden = true
+    }
+    func didDismissSearchController(_ searchController: UISearchController) {
+        refreshButton.isHidden = false
     }
     override func rows() -> [NativeSection] {
+        refreshButton.isEnabled = !model.busy && !model.isRefreshingApps
+        if refreshButton.configuration?.showsActivityIndicator != model.isRefreshingApps {
+            refreshButton.configuration?.showsActivityIndicator = model.isRefreshingApps
+            refreshButton.accessibilityLabel = model.isRefreshingApps ? "正在刷新应用" : "刷新应用"
+        }
         let includeSystem = UserDefaults.standard.bool(forKey: "includeSystemApps")
         let listed = model.records.filter { includeSystem || !$0.installed.isSystem }
         let progress = model.matchProgress.flatMap { $0.scope == model.country ? $0 : nil }
         let revealed = progress.map { Set($0.revealedMatches.map(\.id)) }
         let statistics = progress?.statistics(visibleIDs: Set(listed.map(\.id))) ?? ApplicationMatchStatistics(matches: listed.map { ApplicationMatch(record: $0, scope: model.country) })
         if (filter == .failed && statistics.failures == 0) || (filter == .updates && statistics.updates == 0) { filter = .all }
-        let key = "\(model.busy)|\(model.isChecking)|\(filter)|\(includeSystem)"
+        let key = "\(model.isChecking)|\(filter)|\(includeSystem)"
         if key != menuKey {
         menuKey = key
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIAction(title: "刷新应用", image: UIImage(systemName: "arrow.triangle.2.circlepath"), attributes: model.busy ? .disabled : []) { [weak self] _ in guard let self else { return }; Task { await self.model.refreshApps() } },
             UIAction(title: "停止刷新", image: UIImage(systemName: "stop.circle"), attributes: model.isChecking ? [] : .hidden) { [weak self] _ in self?.model.cancelCheck() },
-            UIAction(title: "下载", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
-                (self?.tabBarController as? NativeTabs)?.openDownloads()
-            },
             UIAction(title: "仅显示差异项", image: UIImage(systemName: "line.3.horizontal.decrease"), state: filter == .attention ? .on : .off) { [weak self] _ in guard let self else { return }; filter = filter == .attention ? .all : .attention; reload() },
             UIAction(title: "显示系统应用", image: UIImage(systemName: "gearshape"), state: includeSystem ? .on : .off) { [weak self] _ in UserDefaults.standard.set(!includeSystem, forKey: "includeSystemApps"); self?.reload() }
         ]))
