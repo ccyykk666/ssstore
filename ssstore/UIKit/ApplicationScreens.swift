@@ -41,7 +41,9 @@ final class NativeApps: NativeSearchPage {
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIAction(title: "刷新应用", image: UIImage(systemName: "arrow.triangle.2.circlepath"), attributes: model.busy ? .disabled : []) { [weak self] _ in guard let self else { return }; Task { await self.model.refreshApps() } },
             UIAction(title: "停止刷新", image: UIImage(systemName: "stop.circle"), attributes: model.isChecking ? [] : .hidden) { [weak self] _ in self?.model.cancelCheck() },
-            UIAction(title: "下载", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in guard let self else { return }; push(NativeDownloads(model)) },
+            UIAction(title: "下载", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+                (self?.tabBarController as? NativeTabs)?.openDownloads()
+            },
             UIAction(title: "仅显示差异项", image: UIImage(systemName: "line.3.horizontal.decrease"), state: filter == .attention ? .on : .off) { [weak self] _ in guard let self else { return }; filter = filter == .attention ? .all : .attention; reload() },
             UIAction(title: "显示系统应用", image: UIImage(systemName: "gearshape"), state: includeSystem ? .on : .off) { [weak self] _ in UserDefaults.standard.set(!includeSystem, forKey: "includeSystemApps"); self?.reload() }
         ]))
@@ -83,18 +85,31 @@ final class NativeAppDetail: NativePage {
     required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
         guard let record = model.records.first(where: { $0.id == id }) else { return [] }
-        let query = UIAction(title: "查询", attributes: model.busy ? .disabled : []) { [weak self] _ in
-            guard let self else { return }; model.checkUpdates(only: id)
+        let openStore = UIAction(title: "商店", attributes: working ? .disabled : []) { [weak self] _ in
+            self?.openStore(for: record)
         }
-        var fields = [NativeRow(title: record.installed.name, icon: model.localIconURL(for: record.installed), accessoryAction: query), NativeRow(title: "本机版本", detail: record.displayedVersion(country: model.country) ?? "未知")]
+        var fields = [NativeRow(title: record.installed.name, icon: model.localIconURL(for: record.installed), accessoryAction: openStore), NativeRow(title: "本机版本", detail: record.displayedVersion(country: model.country) ?? "未知")]
         if let original = record.installed.version, original != record.displayedVersion(country: model.country) { fields.append(NativeRow(title: "原始版本", detail: original)) }
         fields += [NativeRow(title: "构建号", detail: record.installed.build ?? "未提供"), NativeRow(title: "构建 SDK", detail: record.installed.buildSDKDescription ?? "未提供"), NativeRow(title: "Bundle ID", detail: record.id)]
         var store: [NativeRow] = []
         if let release = record.release { store += [NativeRow(title: "最新版本", detail: release.version), NativeRow(title: "更新时间", detail: release.releasedAt ?? "未提供"), NativeRow(title: "最低系统版本", detail: release.minimumOS ?? "未提供")] }
-        store.append(link("查看商店页") { [weak self] in guard let self else { return }; let region = record.release?.country ?? (model.country == StoreQueryPolicy.chinaThenUS ? "cn" : model.country); run { let app = try await ApplePackage.Lookup.lookup(bundleID: record.effectiveBundleID, countryCode: region.uppercased()); guard app.bundleID == record.effectiveBundleID else { throw NSError(domain: "Store", code: 1, userInfo: [NSLocalizedDescriptionKey: "应用标识不符"]) }; self.push(NativeProduct(self.model, package: AppStore.AppPackage(software: app, entityType: .iPhone), region: region.uppercased())) } })
-        var result = [NativeSection(rows: fields), NativeSection(title: "商店", rows: store), NativeSection(rows: [link("应用数据") { [weak self] in guard let self else { return }; push(NativeData(model, bundle: id)) }]), NativeSection(title: "更新说明", rows: [NativeRow(title: record.release?.notes ?? "暂无更新说明")])]
+        var result = [NativeSection(rows: fields)]
+        if !store.isEmpty { result.append(NativeSection(title: "商店", rows: store)) }
+        result += [NativeSection(rows: [link("应用数据") { [weak self] in guard let self else { return }; push(NativeData(model, bundle: id)) }]), NativeSection(title: "更新说明", rows: [NativeRow(title: record.release?.notes ?? "暂无更新说明")])]
         if let error = record.error { result.append(NativeSection(rows: [NativeRow(title: error, color: .systemOrange)])) }
         return result
+    }
+
+    private func openStore(for record: AppRecord) {
+        let region = (record.release?.country ?? (model.country == StoreQueryPolicy.chinaThenUS ? "cn" : model.country)).uppercased()
+        run { [self] in
+            let app = try await ApplePackage.Lookup.lookup(bundleID: record.effectiveBundleID, countryCode: region)
+            guard app.bundleID == record.effectiveBundleID else {
+                throw NSError(domain: "Store", code: 1, userInfo: [NSLocalizedDescriptionKey: "应用标识不符"])
+            }
+            guard navigationController?.topViewController === self else { return }
+            push(NativeProduct(model, package: AppStore.AppPackage(software: app, entityType: .iPhone), region: region))
+        }
     }
 }
 

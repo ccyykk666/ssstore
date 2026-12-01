@@ -94,6 +94,7 @@ static BOOL Probe(struct sockaddr_in *address, NSError **error) {
 
 @implementation DeviceScanner
 + (NSData *)scanPairingPath:(NSString *)path host:(NSString *)host port:(uint16_t)port
+                   bundleID:(NSString *)bundleID
             iconsDirectory:(NSString *)iconsDirectory ignoredBundleIDs:(NSArray<NSString *> *)ignoredBundleIDs
                  inventory:(void (^)(NSData *))inventory progress:(void (^)(NSString *))progress
                    warning:(void (^)(NSString *))warning error:(NSError **)error {
@@ -123,7 +124,9 @@ static BOOL Probe(struct sockaddr_in *address, NSError **error) {
                    @"Remote Pairing 通道认证", error)) return nil;
         if (!Check(installation_proxy_connect_rsd(adapter, handshake, &client), @"连接 RSD 应用服务", error)) return nil;
         NSSet<NSString *> *ignored = [NSSet setWithArray:ignoredBundleIDs];
-        if (!Check(installation_proxy_get_apps(client, NULL, NULL, 0, &raw, &count), @"查询应用列表", error)) return nil;
+        const char *target = bundleID.UTF8String;
+        if (!Check(installation_proxy_get_apps(client, NULL, target ? &target : NULL, target ? 1 : 0, &raw, &count),
+                   target ? @"查询已安装应用" : @"查询应用列表", error)) return nil;
         NSMutableArray *apps = [NSMutableArray array];
         plist_t *nodes = raw;
         BOOL invalidInventory = NO;
@@ -138,6 +141,7 @@ static BOOL Probe(struct sockaddr_in *address, NSError **error) {
                     if ([row[key] isKindOfClass:NSString.class]) item[key] = row[key];
                 }
                 if (![item[@"CFBundleIdentifier"] length]) continue;
+                if (bundleID && ![bundleID isEqualToString:item[@"CFBundleIdentifier"]]) continue;
                 item[@"LocalIconKey"] = IconKey(item);
                 MergeStoreMetadata(item, row);
                 MergeBuildMetadata(item, row);
@@ -147,46 +151,48 @@ static BOOL Probe(struct sockaddr_in *address, NSError **error) {
         if (invalidInventory) { SetError(error, @"无法解析设备返回的应用清单。"); return nil; }
         NSData *result = [NSJSONSerialization dataWithJSONObject:apps options:0 error:error];
         if (!result) return nil;
-        inventory(result); // Publish the list before the icon loop finishes.
-        NSMutableDictionary<NSString *, NSMutableDictionary *> *byID = [NSMutableDictionary dictionary];
-        for (NSMutableDictionary *item in apps) byID[item[@"CFBundleIdentifier"]] = item;
-        NSMutableArray<NSString *> *versionNotes = [NSMutableArray array];
-        NSError *readError = nil;
-        progress(@"正在读取安装信息…");
-        browseOptions = plist_new_dict();
-        plist_dict_set_item(browseOptions, "ApplicationType", plist_new_string("Any"));
-        plist_t attributes = plist_new_array();
-        for (NSString *key in @[@"CFBundleIdentifier", @"CFBundleShortVersionString", @"CFBundleVersion",
-                                @"iTunesMetadata", @"ExternalVersionIdentifier", @"StoreItemIdentifier",
-                                @"DTXcode", @"DTXcodeBuild", @"DTSDKName"]) {
-            plist_array_append_item(attributes, plist_new_string(key.UTF8String));
-        }
-        plist_dict_set_item(browseOptions, "ReturnAttributes", attributes);
-        if (Check(installation_proxy_browse(client, browseOptions, &browseRows, &browseCount), @"补充安装元数据", &readError)) {
-            for (size_t index = 0; index < browseCount; index++) {
-                @autoreleasepool {
-                    NSDictionary *row = ReadPlist(browseRows[index]);
-                    if (![row[@"CFBundleIdentifier"] isKindOfClass:NSString.class]) continue;
-                    NSMutableDictionary *item = byID[row[@"CFBundleIdentifier"]];
-                    if (!item) continue;
-                    if ([row[@"CFBundleShortVersionString"] isKindOfClass:NSString.class]) item[@"BrowseVersion"] = row[@"CFBundleShortVersionString"];
-                    if ([row[@"CFBundleVersion"] isKindOfClass:NSString.class]) item[@"BrowseBuild"] = row[@"CFBundleVersion"];
-                    MergeStoreMetadata(item, row);
-                    MergeBuildMetadata(item, row);
-                }
+        if (!bundleID) {
+            inventory(result); // Publish the list before the icon loop finishes.
+            NSMutableDictionary<NSString *, NSMutableDictionary *> *byID = [NSMutableDictionary dictionary];
+            for (NSMutableDictionary *item in apps) byID[item[@"CFBundleIdentifier"]] = item;
+            NSMutableArray<NSString *> *versionNotes = [NSMutableArray array];
+            NSError *readError = nil;
+            progress(@"正在读取安装信息…");
+            browseOptions = plist_new_dict();
+            plist_dict_set_item(browseOptions, "ApplicationType", plist_new_string("Any"));
+            plist_t attributes = plist_new_array();
+            for (NSString *key in @[@"CFBundleIdentifier", @"CFBundleShortVersionString", @"CFBundleVersion",
+                                    @"iTunesMetadata", @"ExternalVersionIdentifier", @"StoreItemIdentifier",
+                                    @"DTXcode", @"DTXcodeBuild", @"DTSDKName"]) {
+                plist_array_append_item(attributes, plist_new_string(key.UTF8String));
             }
-            [versionNotes addObject:@"已读取 InstallationProxy Lookup / Browse"];
-        } else {
-            [versionNotes addObject:readError.localizedDescription];
-            warning(readError.localizedDescription);
+            plist_dict_set_item(browseOptions, "ReturnAttributes", attributes);
+            if (Check(installation_proxy_browse(client, browseOptions, &browseRows, &browseCount), @"补充安装元数据", &readError)) {
+                for (size_t index = 0; index < browseCount; index++) {
+                    @autoreleasepool {
+                        NSDictionary *row = ReadPlist(browseRows[index]);
+                        if (![row[@"CFBundleIdentifier"] isKindOfClass:NSString.class]) continue;
+                        NSMutableDictionary *item = byID[row[@"CFBundleIdentifier"]];
+                        if (!item) continue;
+                        if ([row[@"CFBundleShortVersionString"] isKindOfClass:NSString.class]) item[@"BrowseVersion"] = row[@"CFBundleShortVersionString"];
+                        if ([row[@"CFBundleVersion"] isKindOfClass:NSString.class]) item[@"BrowseBuild"] = row[@"CFBundleVersion"];
+                        MergeStoreMetadata(item, row);
+                        MergeBuildMetadata(item, row);
+                    }
+                }
+                [versionNotes addObject:@"已读取 InstallationProxy Lookup / Browse"];
+            } else {
+                [versionNotes addObject:readError.localizedDescription];
+                warning(readError.localizedDescription);
+            }
+            for (NSMutableDictionary *item in apps) {
+                NSMutableArray *notes = [versionNotes mutableCopy];
+                [notes addObject:item[@"externalVersionID"] ? @"系统提供了安装版本标识" : @"系统未提供安装版本标识"];
+                item[@"VersionReadNote"] = [notes componentsJoinedByString:@"；"];
+            }
+            result = [NSJSONSerialization dataWithJSONObject:apps options:0 error:NULL] ?: result;
+            inventory(result);
         }
-        for (NSMutableDictionary *item in apps) {
-            NSMutableArray *notes = [versionNotes mutableCopy];
-            [notes addObject:item[@"externalVersionID"] ? @"系统提供了安装版本标识" : @"系统未提供安装版本标识"];
-            item[@"VersionReadNote"] = [notes componentsJoinedByString:@"；"];
-        }
-        result = [NSJSONSerialization dataWithJSONObject:apps options:0 error:NULL] ?: result;
-        inventory(result);
         NSFileManager *files = NSFileManager.defaultManager;
         NSError *iconError = nil;
         if (![files createDirectoryAtPath:iconsDirectory withIntermediateDirectories:YES attributes:nil error:&iconError]) {

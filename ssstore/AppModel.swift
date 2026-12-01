@@ -26,6 +26,8 @@ final class AppModel: ObservableObject {
     private var checkTask: Task<Void, Never>?
     private var revealTask: Task<Void, Never>?
     private var revealTaskID: UUID?
+    private var pendingInstallRefreshes: [String: InstallRefresh] = [:]
+    private var installRefreshTask: Task<Void, Never>?
     private var nextLookupAt = Date.distantPast
     private let storage: URL
     let iconsDirectory: URL
@@ -99,7 +101,7 @@ final class AppModel: ObservableObject {
             let data: Data = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
-                        let data = try DeviceScanner.scan(pairingPath: path, host: address, port: number,
+                        let data = try DeviceScanner.scan(pairingPath: path, host: address, port: number, bundleID: nil,
                             iconsDirectory: iconsPath, ignoredBundleIDs: ignoredBundleIDs, inventory: { data in
                                 DispatchQueue.main.async {
                                     do {
@@ -240,7 +242,7 @@ final class AppModel: ObservableObject {
         saveInspectionReceipts()
     }
 
-    func installPackage(at url: URL, bundleID: String, name: String,
+    func installPackage(_ package: PackageManifest,
                         progress: @escaping @MainActor (String, Double) -> Void) async throws {
         func failure(_ text: String) -> NSError {
             NSError(domain: "ssstore.Installation", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
@@ -248,6 +250,9 @@ final class AppModel: ObservableObject {
         guard !busy else { throw failure("请等待当前操作完成。") }
         guard hasPairing else { throw failure("请先在设置中完成配对。") }
         guard let number = UInt16(port), number > 0 else { throw failure("端口应在 1 到 65535 之间。") }
+        let url = package.targetLocation
+        let bundleID = package.package.software.bundleID
+        let name = package.package.software.name
         busy = true
         activity = "正在连接设备…"
         installationBackgroundNotice = nil
@@ -261,6 +266,7 @@ final class AppModel: ObservableObject {
             installationBackgroundNotice = nil
             UIApplication.shared.isIdleTimerDisabled = idleTimerWasDisabled
             busy = false; activity = ""
+            resumeInstallRefreshes()
         }
         let pairingPath = pairingURL.path
         let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -290,6 +296,84 @@ final class AppModel: ObservableObject {
             }
         } onCancel: { cancellation.cancel() }
         succeeded = true
+        let refresh = InstallRefresh(package: package)
+        if await readInstalledApp(bundleID, matching: refresh) {
+            pendingInstallRefreshes.removeValue(forKey: bundleID)
+        } else {
+            pendingInstallRefreshes[bundleID] = refresh
+        }
+    }
+
+    func verifyCompatibleInstall(_ package: PackageManifest, build: String) {
+        guard hasPairing else { return }
+        pendingInstallRefreshes[package.package.software.bundleID] = InstallRefresh(package: package, build: build)
+        resumeInstallRefreshes()
+    }
+
+    func resumeInstallRefreshes() {
+        guard installRefreshTask == nil, !pendingInstallRefreshes.isEmpty else { return }
+        installRefreshTask = Task {
+            defer { installRefreshTask = nil }
+            for delay in [0, 2, 4, 8, 12, 16] {
+                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                guard UIApplication.shared.applicationState == .active, hasPairing else { return }
+                pendingInstallRefreshes = pendingInstallRefreshes.filter { $0.value.expiration > Date() }
+                guard !pendingInstallRefreshes.isEmpty else { return }
+                guard !busy else { continue }
+                for (bundleID, refresh) in pendingInstallRefreshes {
+                    guard !busy, UIApplication.shared.applicationState == .active else { break }
+                    busy = true
+                    let updated = await readInstalledApp(bundleID, matching: refresh)
+                    busy = false
+                    if updated, pendingInstallRefreshes[bundleID]?.id == refresh.id {
+                        pendingInstallRefreshes.removeValue(forKey: bundleID)
+                    }
+                }
+            }
+        }
+    }
+
+    private func readInstalledApp(_ bundleID: String, matching refresh: InstallRefresh) async -> Bool {
+        guard let number = UInt16(port), number > 0 else { return false }
+        let path = pairingURL.path
+        let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let iconsPath = iconsDirectory.path
+        do {
+            let data: Data = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result {
+                        try DeviceScanner.scan(pairingPath: path, host: address, port: number, bundleID: bundleID,
+                            iconsDirectory: iconsPath, ignoredBundleIDs: [], inventory: { _ in },
+                            progress: { _ in }, warning: { _ in })
+                    })
+                }
+            }
+            guard var app = try InventoryParser.parse(data).first(where: { $0.id == bundleID }),
+                  app.version == refresh.version, refresh.build == nil || app.build == refresh.build else { return false }
+            if let build = app.build, refresh.metadataBuild == build {
+                app.externalVersionID = app.externalVersionID ?? refresh.externalVersionID
+                app.storeID = app.storeID ?? refresh.storeID
+            }
+            if ignoredApps.bundleIDs.contains(app.id) {
+                ignoredApps.captureMetadata(from: [app])
+                saveIgnoredApps()
+                return true
+            }
+            let index = records.firstIndex(where: { $0.id == app.id })
+            var record = index.map { records[$0] } ?? AppRecord(installed: app)
+            if localIconURL(for: app) == nil { app.localIconKey = record.installed.localIconKey }
+            record.installed = app
+            if let index { records[index] = record }
+            else {
+                records = (records + [record]).sorted { $0.installed.name.localizedStandardCompare($1.installed.name) == .orderedAscending }
+            }
+            recordMatches([record], scope: country)
+            persist()
+            return true
+        } catch {
+            logger.debug("Post-install refresh failed for \(bundleID): \(StoreDiagnostics.errorSummary(error))")
+            return false
+        }
     }
 
     func importPairing(from url: URL) {
@@ -526,6 +610,29 @@ private struct SavedInventory: Codable {
     var records: [AppRecord]
     var scannedAt: Date?
     var origin: String
+}
+
+private struct InstallRefresh {
+    let id = UUID()
+    let version: String
+    let build: String?
+    var metadataBuild: String?
+    var externalVersionID: String?
+    var storeID: String?
+    let expiration = Date().addingTimeInterval(300)
+
+    init(package: PackageManifest, build: String? = nil) {
+        let app = package.package.software
+        version = app.version
+        self.build = build
+        if let store = (try? PropertyListSerialization.propertyList(from: package.iTunesMetadata, format: nil)) as? [String: Any],
+           store["softwareVersionBundleId"] as? String == app.bundleID,
+           store["bundleShortVersionString"] as? String == app.version {
+            metadataBuild = store["bundleVersion"] as? String
+            externalVersionID = store["softwareVersionExternalIdentifier"].map { StoreProtocol.string($0) }
+            storeID = store["itemId"].map { StoreProtocol.string($0) }
+        }
+    }
 }
 
 private final class InstallationCancellation: @unchecked Sendable {

@@ -73,7 +73,7 @@ final class NativeProduct: NativePage {
         let accounts = AppStore.this.eligibleAccounts(for: region)
         if !accounts.contains(where: { $0.id == accountID }) { accountID = accounts.first?.id }
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "arrow.down.circle"), primaryAction: UIAction { [weak self] _ in
-            guard let self else { return }; self.push(NativeDownloads(self.model))
+            (self?.tabBarController as? NativeTabs)?.openDownloads()
         })
         let app = package.software
         let descriptionRow = NativeRow(title: app.description, isDescription: true)
@@ -415,7 +415,13 @@ final class NativeDownloads: NativePage {
     required init?(coder: NSCoder) { fatalError() }
     override func viewDidLoad() {
         super.viewDidLoad()
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in
+        let accounts = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle"), primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            push(NativeAccounts(model))
+        })
+        accounts.accessibilityLabel = "账户管理"
+        navigationItem.rightBarButtonItem = accounts
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in
             guard let self else { return }
             edit("Bundle ID") { [weak self] bundle in
                 guard let self else { return }
@@ -474,7 +480,7 @@ final class NativePackage: NativePage {
         run { [self] in
             let installer = try await Installer(archive: package.package, path: package.targetLocation)
             guard view.window != nil, navigationController?.topViewController === self else { installer.destroy(); return }
-            push(NativeCompatibleInstall(model, installer: installer))
+            push(NativeCompatibleInstall(model, installer: installer, package: package))
         }
     }
 }
@@ -542,8 +548,7 @@ final class NativeInstall: UIViewController, NativeSheetContent {
         backgroundNotice.isHidden = true
         Task { [self] in
             do {
-                try await model.installPackage(at: package.targetLocation, bundleID: package.package.software.bundleID,
-                    name: package.package.software.name) { [weak self] stage, value in
+                try await model.installPackage(package) { [weak self] stage, value in
                     guard let self, self.working else { return }
                     self.status.text = stage
                     self.progress.setProgress(Float(min(1, max(0, value))), animated: true)
@@ -562,12 +567,18 @@ final class NativeInstall: UIViewController, NativeSheetContent {
 @MainActor
 final class NativeCompatibleInstall: NativePage {
     let installer: Installer
+    private let package: PackageManifest
     private let backgroundExecution = InstallBackgroundExecution()
     private var waitingForBackground = false
     private var awaitingSystem = false
+    private var verifyingInstallation = false
     private var foregroundObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
-    init(_ model: AppModel, installer: Installer) { self.installer = installer; super.init(model, title: "兼容安装") }
+    init(_ model: AppModel, installer: Installer, package: PackageManifest) {
+        self.installer = installer
+        self.package = package
+        super.init(model, title: "兼容安装")
+    }
     required init?(coder: NSCoder) { fatalError() }
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -638,6 +649,7 @@ final class NativeCompatibleInstall: NativePage {
             }
             guard view.window != nil, navigationController?.topViewController === self else { return }
             installer.prepareForAttempt()
+            verifyingInstallation = false
             waitingForBackground = true
             do {
                 try backgroundExecution.start(id: installer.id, name: installer.archive.software.name,
@@ -692,6 +704,10 @@ final class NativeCompatibleInstall: NativePage {
             awaitingSystem = false
             if (try? result.get()) != nil {
                 backgroundExecution.completeTransfer(name: name, hasOpenResponses: installer.hasActivePayloadResponses)
+                if !verifyingInstallation, !installer.hasActivePayloadResponses {
+                    verifyingInstallation = true
+                    model.verifyCompatibleInstall(package, build: installer.packageMetadata.version)
+                }
             } else { backgroundExecution.finish(success: false) }
         case .broken:
             awaitingSystem = false
