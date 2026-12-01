@@ -302,9 +302,13 @@ final class NativeAddAccount: NativePage {
 
     func presentSheet(from presenter: UIViewController) {
         let navigation = UINavigationController(rootViewController: self)
-        // UIKit adapts the form's size and keyboard layout to the current window.
         navigation.modalPresentationStyle = .formSheet
-        navigation.sheetPresentationController?.prefersGrabberVisible = true
+        if let sheet = navigation.sheetPresentationController {
+            // Start at UIKit's medium height and let it handle keyboard avoidance.
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+        }
         presenter.present(navigation, animated: true)
     }
 
