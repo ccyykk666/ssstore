@@ -54,7 +54,7 @@ final class NativeApps: NativeSearchPage {
         NSLayoutConstraint.activate([
             refreshButton.widthAnchor.constraint(equalToConstant: refreshButtonSize),
             refreshButton.heightAnchor.constraint(equalTo: refreshButton.widthAnchor),
-            refreshButton.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: -20),
+            refreshButton.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: -26),
             refreshButton.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor, constant: -refreshButtonMargin),
         ])
     }
