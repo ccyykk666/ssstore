@@ -378,8 +378,10 @@ class NativePage: UITableViewController, NativeSheetContent {
         }
         if row.icon != nil { config.image = image ?? UIImage(systemName: "app") }
         cell.contentConfiguration = config
+        cell.accessoryType = row.action != nil && row.accessoryAction == nil ? .disclosureIndicator : .none
         if let action = row.accessoryAction {
-            let button = UIButton(type: .system, primaryAction: action)
+            let button = UIButton(type: .system)
+            button.addAction(action, for: .touchUpInside)
             var configuration = UIButton.Configuration.bordered()
             configuration.title = action.title; configuration.cornerStyle = .capsule
             configuration.baseForegroundColor = .systemBlue
@@ -391,7 +393,6 @@ class NativePage: UITableViewController, NativeSheetContent {
             label.font = .preferredFont(forTextStyle: row.isDownload ? .subheadline : .caption1); label.adjustsFontForContentSizeCategory = true
             label.sizeToFit(); cell.accessoryView = label
         } else { cell.accessoryView = nil }
-        cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
         cell.selectionStyle = row.action == nil ? .none : .default
         return cell
     }

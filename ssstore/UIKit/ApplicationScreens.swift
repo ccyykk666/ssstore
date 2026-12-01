@@ -85,10 +85,10 @@ final class NativeAppDetail: NativePage {
     required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
         guard let record = model.records.first(where: { $0.id == id }) else { return [] }
-        let openStore = UIAction(title: "商店", attributes: working ? .disabled : []) { [weak self] _ in
-            self?.openStore(for: record)
-        }
-        var fields = [NativeRow(title: record.installed.name, icon: model.localIconURL(for: record.installed), accessoryAction: openStore), NativeRow(title: "本机版本", detail: record.displayedVersion(country: model.country) ?? "未知")]
+        let openStore: () -> Void = { [weak self] in self?.openStore(for: record) }
+        var fields = [NativeRow(title: record.installed.name, icon: model.localIconURL(for: record.installed),
+                                action: openStore, accessoryAction: UIAction(title: "商店页") { _ in openStore() }),
+                      NativeRow(title: "本机版本", detail: record.displayedVersion(country: model.country) ?? "未知")]
         if let original = record.installed.version, original != record.displayedVersion(country: model.country) { fields.append(NativeRow(title: "原始版本", detail: original)) }
         fields += [NativeRow(title: "构建号", detail: record.installed.build ?? "未提供"), NativeRow(title: "构建 SDK", detail: record.installed.buildSDKDescription ?? "未提供"), NativeRow(title: "Bundle ID", detail: record.id)]
         var store: [NativeRow] = []
@@ -101,15 +101,9 @@ final class NativeAppDetail: NativePage {
     }
 
     private func openStore(for record: AppRecord) {
+        guard navigationController?.topViewController === self else { return }
         let region = (record.release?.country ?? (model.country == StoreQueryPolicy.chinaThenUS ? "cn" : model.country)).uppercased()
-        run { [self] in
-            let app = try await ApplePackage.Lookup.lookup(bundleID: record.effectiveBundleID, countryCode: region)
-            guard app.bundleID == record.effectiveBundleID else {
-                throw NSError(domain: "Store", code: 1, userInfo: [NSLocalizedDescriptionKey: "应用标识不符"])
-            }
-            guard navigationController?.topViewController === self else { return }
-            push(NativeProduct(model, package: AppStore.AppPackage(software: app, entityType: .iPhone), region: region))
-        }
+        push(NativeSharedProduct(model, bundleID: record.effectiveBundleID, country: region))
     }
 }
 

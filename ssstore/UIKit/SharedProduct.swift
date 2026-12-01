@@ -5,14 +5,33 @@ import UpdateCore
 @MainActor
 final class NativeSharedProduct: NativePage {
     private struct Response: Decodable { let results: [ApplePackage.Software] }
-    private let storeLink: AppStoreLink
+    private let fetchProduct: () async throws -> ApplePackage.Software
     private let country: String
     private var request: Task<Void, Never>?
     private var failure: String?
 
-    init(_ model: AppModel, link: AppStoreLink) {
-        storeLink = link
-        country = link.country ?? AppStore.this.possibleRegions.sorted().first ?? "US"
+    convenience init(_ model: AppModel, link: AppStoreLink) {
+        let country = link.country ?? AppStore.this.possibleRegions.sorted().first ?? "US"
+        self.init(model, country: country) {
+            let (data, response) = try await URLSession.shared.data(from: link.lookupURL(country: country))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SharedProductError.unavailable }
+            let result = try JSONDecoder().decode(Response.self, from: data)
+            guard let software = result.results.first, software.id == link.appID else { throw SharedProductError.unavailable }
+            return software
+        }
+    }
+
+    convenience init(_ model: AppModel, bundleID: String, country: String) {
+        self.init(model, country: country) {
+            let software = try await ApplePackage.Lookup.lookup(bundleID: bundleID, countryCode: country)
+            guard software.bundleID == bundleID else { throw SharedProductError.unavailable }
+            return software
+        }
+    }
+
+    private init(_ model: AppModel, country: String, fetchProduct: @escaping () async throws -> ApplePackage.Software) {
+        self.country = country
+        self.fetchProduct = fetchProduct
         super.init(model, title: "应用详情")
         navigationItem.largeTitleDisplayMode = .never
     }
@@ -28,10 +47,7 @@ final class NativeSharedProduct: NativePage {
         request = Task { [weak self] in
             guard let self else { return }
             do {
-                let (data, response) = try await URLSession.shared.data(from: storeLink.lookupURL(country: country))
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SharedProductError.unavailable }
-                let result = try JSONDecoder().decode(Response.self, from: data)
-                guard let software = result.results.first, software.id == storeLink.appID else { throw SharedProductError.unavailable }
+                let software = try await fetchProduct()
                 try Task.checkCancellation()
                 guard let nav = navigationController, nav.topViewController === self else { return }
                 let page = NativeProduct(model, package: AppStore.AppPackage(software: software, entityType: .iPhone), region: country)
