@@ -61,6 +61,7 @@ struct NativeRow {
 }
 @MainActor
 final class NativeDescriptionCell: UITableViewCell, UITextViewDelegate {
+    static let collapsedLineLimit = 6
     private let textView = UITextView(usingTextLayoutManager: false)
     private let more = UIButton(type: .system)
     private var source = ""
@@ -121,13 +122,13 @@ final class NativeDescriptionCell: UITableViewCell, UITextViewDelegate {
         textView.textContainer.lineBreakMode = .byWordWrapping
         textView.textContainer.exclusionPaths = []
         textView.attributedText = full
-        canExpand = lineRects().count > 6
+        canExpand = lineRects().count > Self.collapsedLineLimit
         collapsedText = full; expandedText = full; collapsedExclusion = []
         if canExpand {
             let summary = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
             collapsedText = NSAttributedString(string: summary, attributes: attributes)
             textView.attributedText = collapsedText
-            textView.textContainer.maximumNumberOfLines = 6
+            textView.textContainer.maximumNumberOfLines = Self.collapsedLineLimit
             textView.textContainer.lineBreakMode = .byTruncatingTail
             let last = lineRects().last!
             let buttonWidth = ceil(("更多" as NSString).size(withAttributes: [.font: font]).width)
@@ -146,7 +147,7 @@ final class NativeDescriptionCell: UITableViewCell, UITextViewDelegate {
     private func applyText() {
         let compact = canExpand && !expanded
         textView.attributedText = expanded ? expandedText : collapsedText
-        textView.textContainer.maximumNumberOfLines = compact ? 6 : 0
+        textView.textContainer.maximumNumberOfLines = compact ? Self.collapsedLineLimit : 0
         textView.textContainer.lineBreakMode = compact ? .byTruncatingTail : .byWordWrapping
         textView.textContainer.exclusionPaths = compact ? collapsedExclusion : []
         more.isHidden = !compact
@@ -239,9 +240,8 @@ struct NativeSection {
     var rows: [NativeRow]
     var loadingStart: Int? = nil
 
-    static func loading(_ style: LoadingSkeletonView.Style, label: String,
-                        title: String = "", after rows: [NativeRow] = []) -> NativeSection {
-        NativeSection(title: title, rows: rows + [.placeholder(style, label: label)], loadingStart: rows.count)
+    static func loading(_ style: LoadingSkeletonView.Style, label: String, after rows: [NativeRow] = []) -> NativeSection {
+        NativeSection(rows: rows + [.placeholder(style, label: label)], loadingStart: rows.count)
     }
 }
 
@@ -305,7 +305,7 @@ class NativePage: UITableViewController, NativeSheetContent {
         let visibleBottom = keyboard.isEmpty ? viewport.maxY : min(viewport.maxY, keyboard.minY)
         let followingHeight = max(0, tableView.contentSize.height - last.maxY)
         let available = visibleBottom - max(viewport.minY, first.minY) - followingHeight
-        let rowHeight = tableView.cellForRow(at: firstIndex)?.bounds.height ?? LoadingSkeletonCell.rowHeight(for: style)
+        let rowHeight = tableView.cellForRow(at: firstIndex)?.bounds.height ?? LoadingSkeletonCell.rowHeight(for: style, traits: traitCollection)
         let count = skeletonRows(fitting: available, rowHeight: rowHeight)
         guard count != loadingRowCount else { return }
         loadingRowCount = count
@@ -347,7 +347,7 @@ class NativePage: UITableViewController, NativeSheetContent {
             if let section = sections.firstIndex(where: { $0.loadingStart != nil }),
                let start = sections[section].loadingStart, let style = sections[section].rows[start].skeleton {
                 let height = tableView.bounds.inset(by: tableView.adjustedContentInset).height
-                let count = loadingRowCount ?? skeletonRows(fitting: height, rowHeight: LoadingSkeletonCell.rowHeight(for: style))
+                let count = loadingRowCount ?? skeletonRows(fitting: height, rowHeight: LoadingSkeletonCell.rowHeight(for: style, traits: traitCollection))
                 sections[section].rows += Array(repeating: .placeholder(style), count: count - 1)
             } else {
                 loadingRowCount = nil

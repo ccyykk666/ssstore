@@ -71,7 +71,7 @@ final class ShareViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if indexPath.section == 0, product == nil, status == nil {
             let cell = tableView.dequeueReusableCell(withIdentifier: LoadingSkeletonCell.reuseID, for: indexPath) as! LoadingSkeletonCell
-            cell.configure(.product, label: link == nil ? "正在读取分享链接" : "正在载入应用信息")
+            cell.configure(.product(showsPrice: false), label: link == nil ? "正在读取分享链接" : "正在载入应用信息")
             return cell
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)

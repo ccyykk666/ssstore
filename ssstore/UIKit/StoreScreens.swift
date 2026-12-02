@@ -76,17 +76,35 @@ final class NativeProduct: NativePage {
         let descriptionRow = NativeRow(title: app.description, isDescription: true)
         var header = [NativeRow(title: app.name, detail: app.sellerName, icon: URL(string: app.artworkUrl), badge: app.formattedPrice ?? "—", productHeader: true), descriptionRow]
         header.append(link("版本 \(app.version)") { [weak self] in guard let self else { return }; push(NativeHistory(model, archive: AppPackageArchive(accountID: accountID, region: region, package: package))) })
-        header.append(working ? .placeholder(.line, label: "正在请求下载") : link("下载") { [weak self] in self?.download() })
-        var details = [NativeRow(title: "Bundle ID", detail: app.bundleID), NativeRow(title: "开发者", detail: app.sellerName), NativeRow(title: "类别", detail: app.primaryGenreName), NativeRow(title: "兼容性", detail: app.minimumOsVersion + "+")]
-        if let size = app.fileSizeBytes.flatMap(Int64.init) { details.append(NativeRow(title: "大小", detail: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))) }
-        var sections = [NativeSection(rows: header)]
+        header.append(working ? .placeholder(.disclosure, label: "正在请求下载") : link("下载") { [weak self] in self?.download() })
+        let releaseNotes: NativeRow?
         if let notes = app.releaseNotes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            sections.append(NativeSection(title: "新功能", rows: [NativeRow(title: notes)]))
+            releaseNotes = NativeRow(title: notes)
+        } else {
+            releaseNotes = nil
         }
-        sections.append(NativeSection(title: "详情", rows: details))
+        var sections = Self.productSections(header: header, notes: releaseNotes, app: app)
         if accountID == nil { sections.append(NativeSection(rows: [NativeRow(title: "请添加此地区的账户。", color: .systemOrange)])) }
         return sections
     }
+
+    static func productSections(header: [NativeRow], notes: NativeRow?, app: ApplePackage.Software?) -> [NativeSection] {
+        let fields: [(String, String?)] = [
+            ("Bundle ID", app?.bundleID), ("开发者", app?.sellerName), ("类别", app?.primaryGenreName),
+            ("兼容性", app.map { $0.minimumOsVersion + "+" }),
+        ]
+        var details = fields.map { title, detail in
+            detail.map { NativeRow(title: title, detail: $0) } ?? .placeholder(.detail)
+        }
+        if let size = app?.fileSizeBytes.flatMap(Int64.init) {
+            details.append(NativeRow(title: "大小", detail: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)))
+        }
+        var sections = [NativeSection(rows: header)]
+        if let notes { sections.append(NativeSection(title: "新功能", rows: [notes])) }
+        sections.append(NativeSection(title: "详情", rows: details))
+        return sections
+    }
+
     func download() {
         guard let accountID else { alert("请先添加此地区账户。"); return }
         run { [self] in
@@ -186,13 +204,13 @@ private final class NativeHistoryVersion: NativePage {
         if let text = archive.historyMetadata[versionID]?.releaseNotes {
             notes = NativeSection(title: "新功能", rows: [NativeRow(title: text)])
         } else if archive.isLoadingIndex {
-            notes = .loading(.paragraph, label: "正在加载更新日志", title: "新功能")
+            notes = NativeSection(title: "新功能", rows: [.placeholder(.paragraph, label: "正在加载更新日志")])
         } else {
             notes = NativeSection(title: "新功能", rows: [NativeRow(title: "暂无更新日志")])
         }
         return [
             notes,
-            NativeSection(rows: [working ? .placeholder(.line, label: "正在请求下载") : link("下载") { [weak self] in self?.download() }]),
+            NativeSection(rows: [working ? .placeholder(.disclosure, label: "正在请求下载") : link("下载") { [weak self] in self?.download() }]),
         ]
     }
 
