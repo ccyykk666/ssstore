@@ -37,6 +37,22 @@ def select_run(runs, repository):
     return max(trusted, key=lambda run: (run["run_number"], run["run_attempt"]))
 
 
+def current_build_run(repository, run_id):
+    runs_url = f"repos/{repository}/actions/workflows/build-ios.yml/runs?branch=main&per_page=100"
+    runs = json.loads(gh("api", runs_url))["workflow_runs"]
+    if run_id:
+        if not re.fullmatch(r"[1-9][0-9]*", run_id):
+            raise ValueError("Invalid build run ID")
+        # The workflow list can lag after an individual run has finished.
+        completed = json.loads(gh("api", f"repos/{repository}/actions/runs/{run_id}"))
+        runs.append(select_run([completed], repository))
+    try:
+        return select_run(runs, repository)
+    except ValueError:
+        response = json.loads(gh("api", runs_url + "&status=success"))
+        return select_run(response["workflow_runs"], repository)
+
+
 def describe_ipa(ipa):
     with zipfile.ZipFile(ipa) as archive:
         names = [name for name in archive.namelist() if name.startswith("Payload/")
@@ -59,19 +75,13 @@ def describe_ipa(ipa):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)
+    parser.add_argument("--run", default="")
     parser.add_argument("--output", type=Path, default=Path("build/publication"))
     args = parser.parse_args()
     repo = args.repository
     output = args.output
     # Never execute source from the downloaded artifact. Only inspect its IPA.
-    runs_url = f"repos/{repo}/actions/workflows/build-ios.yml/runs?branch=main&per_page=100"
-    # The status-filtered index can lag behind completed runs.
-    response = json.loads(gh("api", runs_url))
-    try:
-        run = select_run(response["workflow_runs"], repo)
-    except ValueError:
-        response = json.loads(gh("api", runs_url + "&status=success"))
-        run = select_run(response["workflow_runs"], repo)
+    run = current_build_run(repo, args.run)
     output.mkdir(parents=True, exist_ok=True)
     download = output / "download"
     download.mkdir(exist_ok=True)

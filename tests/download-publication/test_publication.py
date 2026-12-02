@@ -1,8 +1,10 @@
 import importlib.util
+import json
 from pathlib import Path
 import plistlib
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 spec = importlib.util.spec_from_file_location("publication", Path(__file__).resolve().parents[2] / "scripts/publish-download.py")
@@ -32,6 +34,15 @@ class PublicationTests(unittest.TestCase):
                          dict(head_repository={"full_name": "fork/repo"}), dict(path="other.yml")]:
             with self.subTest(override=override), self.assertRaises(ValueError):
                 publication.select_run([self.run_data(**override)], "owner/repo")
+
+    def test_includes_the_validated_triggering_run_when_the_list_is_stale(self):
+        listed = json.dumps({"workflow_runs": [self.run_data(55)]})
+        triggered = json.dumps(self.run_data(56))
+        with patch.object(publication, "gh", side_effect=[listed, triggered]):
+            self.assertEqual(publication.current_build_run("owner/repo", "123")["run_number"], 56)
+        rejected = json.dumps(self.run_data(56, conclusion="failure"))
+        with patch.object(publication, "gh", side_effect=[listed, rejected]), self.assertRaises(ValueError):
+            publication.current_build_run("owner/repo", "123")
 
     def test_version_comes_from_actual_ipa(self):
         with tempfile.TemporaryDirectory() as folder:

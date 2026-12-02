@@ -6,6 +6,11 @@ on:
     branches: [main]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful iOS build run ID
+        type: string
+        required: false
   push:
     branches: [main]
     paths:
@@ -44,7 +49,8 @@ jobs:
       - name: Publish newest successful main-branch IPA
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/publish-download.py --repository "$GITHUB_REPOSITORY"
+          BUILD_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: python3 scripts/publish-download.py --repository "$GITHUB_REPOSITORY" --run "$BUILD_RUN_ID"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/publication/site
