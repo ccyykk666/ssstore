@@ -261,6 +261,14 @@ struct DownloadProtocolChecks {
             _ = try StoreDownloadProtocol.packageItem(["failureType": 9610, "customerMessage": "License required"], bundleID: "example.app")
             fatalError("Lost numeric failure code")
         } catch StoreDownloadError.rejected("9610", "License required") {}
+        let metricsOnly = ["metrics": ["messageCode": " 9610 "]]
+        precondition(StoreDownloadProtocol.failureCode(metricsOnly) == "9610")
+        var packageWithMetrics = success
+        packageWithMetrics["metrics"] = metricsOnly["metrics"]
+        precondition(StoreDownloadProtocol.failureCode(packageWithMetrics).isEmpty)
+        _ = try StoreDownloadProtocol.packageItem(packageWithMetrics, bundleID: "example.app")
+        packageWithMetrics["failureType"] = " 2034 "
+        precondition(StoreDownloadProtocol.failureCode(packageWithMetrics) == "2034")
 
         for endpoint in [StoreDownloadProtocol.Endpoint.volumeStore, .redownload, .update] {
             let data = try PropertyListSerialization.data(fromPropertyList: StoreDownloadProtocol.payload(endpoint: endpoint, appID: 123,

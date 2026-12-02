@@ -281,12 +281,14 @@ enum StoreDownloadProtocol {
     }
 
     static func failureCode(_ response: [String: Any]) -> String {
-        let failure = StoreProtocol.string(response["failureType"])
+        let failure = StoreProtocol.string(response["failureType"]).trimmingCharacters(in: .whitespacesAndNewlines)
         if !failure.isEmpty, failure != "0" {
             return failure
         }
+        // A metrics code is a fallback verdict only when no package was returned.
+        if let items = response["songList"] as? [Any], !items.isEmpty { return "" }
         let metrics = response["metrics"] as? [String: Any]
-        let code = StoreProtocol.string(metrics?["messageCode"])
+        let code = StoreProtocol.string(metrics?["messageCode"]).trimmingCharacters(in: .whitespacesAndNewlines)
         return code == "0" ? "" : code
     }
 

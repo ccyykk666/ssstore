@@ -126,6 +126,11 @@ final class NativeHistory: NativePage {
     let archive: AppPackageArchive
     private var displayedVersionIDs: [String] = []
     private var versionRowOffset = 0
+    private static func dateBadge(for date: Date?) -> String? {
+        guard let date else { return nil }
+        let thisYear = Calendar(identifier: .gregorian).isDate(date, equalTo: Date(), toGranularity: .year)
+        return dateFormatters[thisYear ? 0 : 1].string(from: date)
+    }
     init(_ model: AppModel, archive: AppPackageArchive) { self.archive = archive; super.init(model, title: "版本历史"); navigationItem.largeTitleDisplayMode = .never }
     required init?(coder: NSCoder) { fatalError() }
     override func viewDidAppear(_ animated: Bool) {
@@ -147,19 +152,21 @@ final class NativeHistory: NativePage {
         let metadata = archive.historyMetadata
         for key in displayedVersionIDs {
             if let package = archive.package(for: key) {
-                let date = metadata[key]?.releaseDate.map { date in
-                    let thisYear = Calendar(identifier: .gregorian).isDate(date, equalTo: Date(), toGranularity: .year)
-                    return Self.dateFormatters[thisYear ? 0 : 1].string(from: date)
-                }
                 rows.append(NativeRow(title: package.software.version, color: .systemBlue, action: { [weak self] in
                     guard let self else { return }
                     push(NativeHistoryVersion(model, archive: archive, package: package, versionID: key))
-                }, badge: date))
+                }, badge: Self.dateBadge(for: metadata[key]?.releaseDate)))
             } else if archive.loadingIDs.contains(key) {
                 rows.append(.placeholder(.detail, label: "正在加载版本信息"))
             } else {
                 rows.append(NativeRow(title: key, detail: archive.metadataErrors[key] ?? "点按加载", action: { [weak self] in self?.archive.populateVersionItem(for: key, retry: true) }))
             }
+        }
+        rows += archive.publicVersions.map { entry in
+            NativeRow(title: entry.displayVersion, color: .systemBlue, action: { [weak self] in
+                guard let self else { return }
+                push(NativeText(model, title: "版本 \(entry.displayVersion)", text: entry.releaseNotes ?? "暂无更新日志"))
+            }, badge: Self.dateBadge(for: entry.releaseDate))
         }
         if archive.isLoadingIndex { return [.loading(.line, label: "正在加载历史版本", after: rows)] }
         if archive.canLoadEarlierVersions { rows.append(link("加载更早版本") { [weak self] in self?.archive.loadEarlierVersions() }) }

@@ -54,11 +54,13 @@ enum StoreCatalogHistoryService {
         let request = try Self.request(appID: appID, region: region, platform: platform)
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        onEvent("Store history catalog: app=\(appID) region=\(region) platform=\(platform) HTTP=\(status) bytes=\(data.count)")
         guard let response = response as? HTTPURLResponse,
               response.url == request.url, response.statusCode == 200,
               data.count <= 2 * 1024 * 1024 else { throw StoreDownloadError.catalogUnavailable }
         let index = try StoreHistorySupport.catalogIndex(data, appID: appID, bundleID: bundleID, platform: platform)
-        onEvent("Store history catalog: app=\(appID) versions=\(index.identifiers.count) HTTP=200")
+        onEvent("Store history catalog: app=\(appID) versions=\(index.identifiers.count)")
         return index
     }
 

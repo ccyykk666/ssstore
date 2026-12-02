@@ -83,6 +83,16 @@ class AppPackageArchive {
         }
     }
 
+    var publicVersions: [StoreHistorySupport.Metadata] {
+        guard versionIdentifiers.isEmpty, let webHistory else { return [] }
+        return webHistory.values.sorted { first, second in
+            let firstDate = first.releaseDate ?? .distantPast
+            let secondDate = second.releaseDate ?? .distantPast
+            if firstDate != secondDate { return firstDate > secondDate }
+            return first.displayVersion.compare(second.displayVersion, options: .numeric) == .orderedDescending
+        }
+    }
+
     private var fullIndexIsFresh: Bool {
         indexFetchedAt.wrappedValue > 0 &&
         (0..<900).contains(Date().timeIntervalSince1970 - indexFetchedAt.wrappedValue)
@@ -139,7 +149,7 @@ class AppPackageArchive {
                 }
             } catch {
                 guard generation == session, !Task.isCancelled else { return }
-                logger.info("Store history catalog unavailable; using account history")
+                logger.info("Store history catalog unavailable: app=\(requestedPackage.software.id) region=\(requestedRegion) platform=\(platform) \(StoreDiagnostics.errorSummary(error)); trying Apple page and account history")
                 async let publicHistory: Void = loadPageHistory(appID: requestedPackage.software.id, bundleID: requestedPackage.software.bundleID,
                                                                 region: requestedRegion, platform: platform, session: session)
                 do { try await fetchFullIndex(session: session) }
@@ -150,9 +160,15 @@ class AppPackageArchive {
     }
 
     private func loadPageHistory(appID: Int64, bundleID: String, region: String, platform: String, session: UUID) async {
-        guard let history = try? await StoreCatalogHistoryService.pageHistory(appID: appID, bundleID: bundleID, region: region, platform: platform),
-              generation == session, !Task.isCancelled else { return }
-        webHistory = history
+        do {
+            let history = try await StoreCatalogHistoryService.pageHistory(appID: appID, bundleID: bundleID, region: region, platform: platform)
+            guard generation == session, !Task.isCancelled else { return }
+            webHistory = history
+            logger.info("Store history page: app=\(appID) region=\(region) versions=\(history.count)")
+        } catch {
+            guard generation == session, !Task.isCancelled else { return }
+            logger.info("Store history page unavailable: app=\(appID) region=\(region) \(StoreDiagnostics.errorSummary(error))")
+        }
     }
 
     func loadEarlierVersions() {
@@ -186,7 +202,7 @@ class AppPackageArchive {
         requestsPaused = true
         queued = []
         if case ApplePackageError.licenseRequired = error { shouldDismiss = true }
-        self.error = error.localizedDescription
+        self.error = Self.historyErrorMessage(error)
     }
 
     private func fetchFullIndex(session: UUID) async throws {
@@ -264,15 +280,23 @@ class AppPackageArchive {
                 } catch is CancellationError {
                 } catch {
                     guard generation == session, !Task.isCancelled else { return }
-                    metadataErrors[version] = error.localizedDescription
+                    let description = Self.historyErrorMessage(error)
+                    metadataErrors[version] = description
                     if Self.shouldPause(error) {
                         requestsPaused = true
                         queued = []
-                        self.error = error.localizedDescription
+                        self.error = description
                     }
                 }
             }
         }
+    }
+
+    private static func historyErrorMessage(_ error: Error) -> String {
+        if case ApplePackageError.licenseRequired = error {
+            return "Apple 要求当前账户先获取此应用。请在对应地区的 App Store 获取后，再试着加载更早版本。"
+        }
+        return error.localizedDescription
     }
 
     private static func shouldPause(_ error: Error) -> Bool {
