@@ -72,9 +72,6 @@ final class NativeProduct: NativePage {
     override func rows() -> [NativeSection] {
         let accounts = AppStore.this.eligibleAccounts(for: region)
         if !accounts.contains(where: { $0.id == accountID }) { accountID = accounts.first?.id }
-        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "arrow.down.circle"), primaryAction: UIAction { [weak self] _ in
-            (self?.tabBarController as? NativeTabs)?.openDownloads()
-        })
         let app = package.software
         let descriptionRow = NativeRow(title: app.description, isDescription: true)
         var header = [NativeRow(title: app.name, detail: app.sellerName, icon: URL(string: app.artworkUrl), badge: app.formattedPrice ?? "—", productHeader: true), descriptionRow]

@@ -610,16 +610,15 @@ class NativeSearchPage: NativePage, UISearchResultsUpdating, UISearchBarDelegate
 final class NativeTabs: UITabBarController, UITabBarControllerDelegate {
     let model: AppModel
     let apps: NativeApps
-    let downloads: NativeDownloads
     let store: NativeStoreSearch
     init(model: AppModel) {
-        self.model = model; apps = NativeApps(model); downloads = NativeDownloads(model); store = NativeStoreSearch(model)
+        self.model = model; apps = NativeApps(model); store = NativeStoreSearch(model)
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func viewDidLoad() {
         super.viewDidLoad(); delegate = self
-        let pages: [(UIViewController, String, String)] = [(apps, "应用", "square.stack.3d.up"), (NativeData(model), "数据", "chart.bar.xaxis"), (downloads, "下载", "arrow.down.circle"), (store, "搜索", "magnifyingglass")]
+        let pages: [(UIViewController, String, String)] = [(apps, "应用", "square.stack.3d.up"), (NativeData(model), "数据", "chart.bar.xaxis"), (NativeDownloads(model), "下载", "arrow.down.circle"), (store, "搜索", "magnifyingglass")]
         viewControllers = pages.map { page, title, icon in
             let nav = UINavigationController(rootViewController: page)
             nav.navigationBar.prefersLargeTitles = true
@@ -627,11 +626,6 @@ final class NativeTabs: UITabBarController, UITabBarControllerDelegate {
             return nav
         }
         if #available(iOS 26.0, *) { tabBarMinimizeBehavior = .never }
-    }
-    func openDownloads() {
-        guard let navigation = downloads.navigationController else { return }
-        navigation.popToRootViewController(animated: false)
-        selectedViewController = navigation
     }
     func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
         if viewController === viewControllers?.first, presentedViewController == nil,
