@@ -56,7 +56,7 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
                 }),
             ]),
             NativeSection(title: "下载管理", rows: [
-                NativeRow(title: clearingCache ? "正在清理缓存…" : (cacheStatus.isEmpty ? "清理缓存" : cacheStatus),
+                clearingCache ? .placeholder(.line, label: "正在清理缓存") : NativeRow(title: cacheStatus.isEmpty ? "清理缓存" : cacheStatus,
                     color: .systemBlue, action: working || model.busy ? nil : { [weak self] in self?.clearCache() }),
                 NativeRow(title: "删除全部下载", color: .systemRed, action: { [weak self] in
                     self?.confirm("删除全部下载？") { Downloads.this.removeAll() }
@@ -114,6 +114,9 @@ final class NativeIgnored: NativePage {
     }
     override func rows() -> [NativeSection] {
         ids = model.ignoredApps.visibleBundleIDs.sorted()
+        if working, ids.isEmpty {
+            return [NativeSection(rows: NativeRow.placeholders(.app, count: 3, label: "正在读取已忽略应用"))]
+        }
         if ids.isEmpty { return [NativeSection(rows: [NativeRow(title: "暂无已忽略应用", color: .secondaryLabel)])] }
         return [NativeSection(rows: ids.map { id in NativeRow(title: model.ignoredApps.names[id] ?? id, detail: id, icon: model.localIconURL(for: model.ignoredApps.application(for: id)) ?? model.ignoredApps.iconURLs?[id], compact: true) })]
     }
@@ -314,13 +317,16 @@ final class NativeInspection: NativePage {
             })
         }
         let readTitle = readsLocal ? "读取本机" : operation == .icon ? "通过配对读取" : "读取"
-        controls.append(NativeRow(title: working ? "正在读取…" : readTitle, color: .systemBlue,
+        controls.append(NativeRow(title: readTitle, color: .systemBlue,
                                   action: canRead ? { [weak self] in self?.read(locally: readsLocal) } : nil))
         if readsLocal && model.hasPairing {
             controls.append(NativeRow(title: "读取配对设备", color: .systemBlue,
                                       action: canRead ? { [weak self] in self?.read() } : nil))
         }
         var sections = [NativeSection(rows: controls)]
+        if working {
+            sections.append(NativeSection(rows: NativeRow.placeholders(.detail, count: 3, label: "正在读取数据")))
+        }
         if let failure { sections.append(NativeSection(rows: [NativeRow(title: failure, color: .systemOrange)])) }
         if let result {
             if !result.entries.isEmpty {
@@ -437,6 +443,9 @@ final class NativeArchiveFiles: NativeSearchPage {
         }
     }
     override func rows() -> [NativeSection] {
+        if working, entries.isEmpty {
+            return [NativeSection(rows: NativeRow.placeholders(.line, count: 5, label: "正在读取安装包内容"))]
+        }
         let rows = entries.filter { entry in
             let stripped = entry.path.hasSuffix("/") ? String(entry.path.dropLast()) : entry.path
             let parent = (stripped as NSString).deletingLastPathComponent
@@ -485,6 +494,7 @@ final class NativeExtractedFile: NativePage {
     override func rows() -> [NativeSection] {
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
         var rows = [link("查看内容") { [weak self] in guard let self else { return }; push(NativeFileContents(model: model, file: file, name: file.lastPathComponent)) }, link("预览") { [weak self] in guard let self else { return }; preview(file) }, link("导出") { [weak self] in guard let self else { return }; share(file) }]
+        if working { rows.append(.placeholder(.detail, label: "正在读取文件信息")) }
         if let size { rows.append(NativeRow(title: "大小", detail: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))) }
         if let plist { rows.append(NativeRow(title: plist)) }
         return [NativeSection(rows: rows)]

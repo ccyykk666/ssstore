@@ -57,6 +57,7 @@ targets:
     sources:
       - path: ssstore
         excludes: [Info.plist]
+      - path: Shared
       - path: Vendor/Asspp/Asspp
         excludes:
           - App/main.swift
@@ -128,6 +129,7 @@ targets:
     sources:
       - path: ShareExtension
         excludes: [Info.plist]
+      - path: Shared
     info:
       path: ShareExtension/Info.plist
       properties:

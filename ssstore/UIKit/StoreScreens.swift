@@ -76,7 +76,7 @@ final class NativeProduct: NativePage {
         let descriptionRow = NativeRow(title: app.description, isDescription: true)
         var header = [NativeRow(title: app.name, detail: app.sellerName, icon: URL(string: app.artworkUrl), badge: app.formattedPrice ?? "—", productHeader: true), descriptionRow]
         header.append(link("版本 \(app.version)") { [weak self] in guard let self else { return }; push(NativeHistory(model, archive: AppPackageArchive(accountID: accountID, region: region, package: package))) })
-        header.append(link(working ? "正在请求…" : "下载") { [weak self] in self?.download() })
+        header.append(working ? .placeholder(.line, label: "正在请求下载") : link("下载") { [weak self] in self?.download() })
         var details = [NativeRow(title: "Bundle ID", detail: app.bundleID), NativeRow(title: "开发者", detail: app.sellerName), NativeRow(title: "类别", detail: app.primaryGenreName), NativeRow(title: "兼容性", detail: app.minimumOsVersion + "+")]
         if let size = app.fileSizeBytes.flatMap(Int64.init) { details.append(NativeRow(title: "大小", detail: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))) }
         var sections = [NativeSection(rows: header)]
@@ -123,7 +123,9 @@ final class NativeHistory: NativePage {
     override func rows() -> [NativeSection] {
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [UIAction(title: "加载更多", image: UIImage(systemName: "list.bullet.below.rectangle")) { [weak self] _ in self?.archive.populateNextVersionItems() }, UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.archive.loadHistory(force: true) }]))
         var rows: [NativeRow] = []
-        if archive.isLoadingIndex { rows.append(NativeRow(title: "正在加载历史版本...")) }
+        if archive.isLoadingIndex {
+            rows += NativeRow.placeholders(.line, count: archive.versionIdentifiers.isEmpty ? 5 : 1, label: "正在加载历史版本")
+        }
         if let error = archive.error { rows.append(NativeRow(title: error, color: .systemOrange)) }
         versionRowOffset = rows.count
         displayedVersionIDs = archive.versionIdentifiers
@@ -138,8 +140,10 @@ final class NativeHistory: NativePage {
                     guard let self else { return }
                     push(NativeHistoryVersion(model, archive: archive, package: package, versionID: key))
                 }, badge: date))
+            } else if archive.loadingIDs.contains(key) {
+                rows.append(.placeholder(.detail, label: "正在加载版本信息"))
             } else {
-                rows.append(NativeRow(title: key, detail: archive.metadataErrors[key] ?? (archive.loadingIDs.contains(key) ? "加载中…" : "点按加载"), action: { [weak self] in self?.archive.populateVersionItem(for: key, retry: true) }))
+                rows.append(NativeRow(title: key, detail: archive.metadataErrors[key] ?? "点按加载", action: { [weak self] in self?.archive.populateVersionItem(for: key, retry: true) }))
             }
         }
         if archive.canLoadEarlierVersions && !archive.isLoadingIndex { rows.append(link("加载更早版本") { [weak self] in self?.archive.loadEarlierVersions() }) }
@@ -180,10 +184,13 @@ private final class NativeHistoryVersion: NativePage {
     }
 
     override func rows() -> [NativeSection] {
-        let notes = archive.historyMetadata[versionID]?.releaseNotes
+        let notes: NativeRow
+        if let text = archive.historyMetadata[versionID]?.releaseNotes { notes = NativeRow(title: text) }
+        else if archive.isLoadingIndex { notes = .placeholder(.paragraph, label: "正在加载更新日志") }
+        else { notes = NativeRow(title: "暂无更新日志") }
         return [
-            NativeSection(title: "新功能", rows: [NativeRow(title: notes ?? (archive.isLoadingIndex ? "正在加载…" : "暂无更新日志"))]),
-            NativeSection(rows: [working ? NativeRow(title: "正在请求下载…") : link("下载") { [weak self] in self?.download() }]),
+            NativeSection(title: "新功能", rows: [notes]),
+            NativeSection(rows: [working ? .placeholder(.line, label: "正在请求下载") : link("下载") { [weak self] in self?.download() }]),
         ]
     }
 
@@ -229,8 +236,7 @@ final class NativeAccountDetail: NativePage {
             NativeRow(title: "地区", detail: user.account.store),
             NativeRow(title: "Directory Services ID", detail: user.account.directoryServicesIdentifier),
             NativeRow(title: "密码令牌", detail: "••••••••"),
-            NativeRow(title: working ? "正在轮换密码令牌…" : rotationStatus, color: .systemBlue,
-                action: working ? nil : { [weak self] in self?.rotateToken() }),
+            working ? .placeholder(.line, label: "正在轮换密码令牌") : link(rotationStatus) { [weak self] in self?.rotateToken() },
             NativeRow(title: "删除账户", color: .systemRed, action: working ? nil : { [weak self] in
                 self?.confirm("删除账户？") { [weak self] in
                     guard let self else { return }
@@ -344,6 +350,7 @@ final class NativeAddAccount: NativePage {
                 self?.reload()
             }]))
         }
+        if working { sections.append(NativeSection(rows: [.placeholder(.line, label: "正在验证账户")])) }
         return sections
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -407,6 +414,7 @@ final class NativeAddAccount: NativePage {
         code.isEnabled = !inProgress
         navigationItem.rightBarButtonItem?.isEnabled = !inProgress
         navigationItem.leftBarButtonItem?.isEnabled = !inProgress
+        reload()
     }
 }
 
@@ -622,7 +630,11 @@ final class NativeCompatibleInstall: NativePage {
         case .completed(let result): text = (try? result.get()) != nil ? "发送完成" : "发送失败"
         case .broken(let error): text = error.localizedDescription
         }
-        return [NativeSection(rows: [NativeRow(title: working ? "正在检查安装清单…" : (waitingForBackground ? "正在申请后台执行…" : text)), link("安装") { [weak self] in self?.openInstaller() }])]
+        let stage: NativeRow
+        if working { stage = .placeholder(.line, label: "正在检查安装清单") }
+        else if waitingForBackground { stage = .placeholder(.line, label: "正在申请后台执行") }
+        else { stage = NativeRow(title: text) }
+        return [NativeSection(rows: [stage, link("安装") { [weak self] in self?.openInstaller() }])]
     }
     private func openInstaller() {
         guard !waitingForBackground else { return }

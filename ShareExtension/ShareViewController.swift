@@ -41,6 +41,7 @@ final class ShareViewController: UITableViewController {
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = UITableView.automaticDimension
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        tableView.register(LoadingSkeletonCell.self, forCellReuseIdentifier: LoadingSkeletonCell.reuseID)
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
             self?.context?.completeRequest(returningItems: nil)
         })
@@ -68,12 +69,17 @@ final class ShareViewController: UITableViewController {
         section == (link == nil ? 0 : 2) ? status : nil
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section == 0, product == nil, status == nil {
+            let cell = tableView.dequeueReusableCell(withIdentifier: LoadingSkeletonCell.reuseID, for: indexPath) as! LoadingSkeletonCell
+            cell.configure(.product, label: link == nil ? "正在读取分享链接" : "正在载入应用信息")
+            return cell
+        }
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
         var configuration = UIListContentConfiguration.subtitleCell()
         cell.selectionStyle = .none
         switch indexPath.section {
         case 0:
-            configuration.text = product?.trackName ?? (status != nil ? "App Store 应用" : (link == nil ? "正在读取分享链接…" : "正在载入应用信息…"))
+            configuration.text = product?.trackName ?? "App Store 应用"
             configuration.secondaryText = product?.artistName
             configuration.image = artwork ?? UIImage(systemName: "app")
             configuration.imageProperties.maximumSize = CGSize(width: 52, height: 52)

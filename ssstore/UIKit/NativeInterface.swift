@@ -44,13 +44,22 @@ struct NativeRow {
     var productHeader = false
     var isDownload = false
     var progress: Double? = nil
+    var skeleton: LoadingSkeletonView.Style? = nil
+
+    static func placeholder(_ style: LoadingSkeletonView.Style, label: String = "") -> NativeRow {
+        NativeRow(title: label, skeleton: style)
+    }
+
+    static func placeholders(_ style: LoadingSkeletonView.Style, count: Int, label: String) -> [NativeRow] {
+        (0..<count).map { .placeholder(style, label: $0 == 0 ? label : "") }
+    }
 
     func hasSameContent(as other: NativeRow) -> Bool {
         title == other.title && detail == other.detail && icon == other.icon && color == other.color &&
         badge == other.badge && metrics == other.metrics && compact == other.compact &&
         accessoryAction?.title == other.accessoryAction?.title && accessoryAction?.attributes == other.accessoryAction?.attributes &&
         isDescription == other.isDescription && productHeader == other.productHeader &&
-        isDownload == other.isDownload && progress == other.progress &&
+        isDownload == other.isDownload && progress == other.progress && skeleton == other.skeleton &&
         (action == nil) == (other.action == nil) && (delete == nil) == (other.delete == nil) && deleteTitle == other.deleteTitle
     }
 }
@@ -258,6 +267,7 @@ class NativePage: UITableViewController, NativeSheetContent {
         tableView.register(NativeMetricCell.self, forCellReuseIdentifier: "metrics")
         tableView.register(NativeDescriptionCell.self, forCellReuseIdentifier: "description")
         tableView.register(NativeProductHeaderCell.self, forCellReuseIdentifier: "product-header")
+        tableView.register(LoadingSkeletonCell.self, forCellReuseIdentifier: LoadingSkeletonCell.reuseID)
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = UITableView.automaticDimension
         tableView.keyboardDismissMode = .interactive
@@ -306,7 +316,10 @@ class NativePage: UITableViewController, NativeSheetContent {
         withObservationTracking { sections = rows() } onChange: { [weak self] in
             Task { @MainActor in self?.scheduleReload() }
         }
-        if previous.count == sections.count && zip(previous, sections).allSatisfy({ $0.title == $1.title && $0.rows.count == $1.rows.count }) {
+        if previous.count == sections.count && zip(previous, sections).allSatisfy({ before, after in
+            before.title == after.title && before.rows.count == after.rows.count &&
+                zip(before.rows, after.rows).allSatisfy { ($0.skeleton == nil) == ($1.skeleton == nil) }
+        }) {
             let changed = sections.indices.flatMap { section in
                 sections[section].rows.indices.compactMap { row -> IndexPath? in
                     previous[section].rows[row].hasSameContent(as: sections[section].rows[row]) ? nil : IndexPath(row: row, section: section)
@@ -328,6 +341,11 @@ class NativePage: UITableViewController, NativeSheetContent {
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let row = sections[indexPath.section].rows[indexPath.row]
+        if let style = row.skeleton {
+            let cell = tableView.dequeueReusableCell(withIdentifier: LoadingSkeletonCell.reuseID, for: indexPath) as! LoadingSkeletonCell
+            cell.configure(style, label: row.title)
+            return cell
+        }
         if row.productHeader {
             let cell = tableView.dequeueReusableCell(withIdentifier: "product-header", for: indexPath) as! NativeProductHeaderCell
             cell.update(row)

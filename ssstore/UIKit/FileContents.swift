@@ -16,25 +16,36 @@ final class NativeFileContents: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
         format.selectedSegmentIndex = 0
+        format.isEnabled = false
         format.addAction(UIAction { [weak self] _ in self?.render() }, for: .valueChanged)
         textView.isEditable = false; textView.isSelectable = true; textView.backgroundColor = .clear; textView.textColor = .label
         textView.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
-        textView.adjustsFontForContentSizeCategory = true; textView.text = "正在读取…"
+        textView.adjustsFontForContentSizeCategory = true; textView.isHidden = true
         notice.font = .preferredFont(forTextStyle: .footnote); notice.adjustsFontForContentSizeCategory = true
         notice.textColor = .secondaryLabel; notice.numberOfLines = 0
         let controls = UIStackView(arrangedSubviews: [format, notice]); controls.axis = .vertical; controls.spacing = 10
         controls.translatesAutoresizingMaskIntoConstraints = false; textView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(controls); view.addSubview(textView)
+        let skeleton = UIStackView(arrangedSubviews: (0..<3).map { _ in LoadingSkeletonView(style: .paragraph) })
+        skeleton.axis = .vertical
+        skeleton.spacing = 12
+        skeleton.isAccessibilityElement = true
+        skeleton.accessibilityLabel = "正在读取文件"
+        skeleton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(controls); view.addSubview(textView); view.addSubview(skeleton)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([controls.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
             controls.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16), controls.topAnchor.constraint(equalTo: safe.topAnchor, constant: 12),
             textView.topAnchor.constraint(equalTo: controls.bottomAnchor, constant: 8), textView.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-            textView.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12), textView.bottomAnchor.constraint(equalTo: safe.bottomAnchor)])
+            textView.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12), textView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            skeleton.leadingAnchor.constraint(equalTo: controls.leadingAnchor), skeleton.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
+            skeleton.topAnchor.constraint(equalTo: controls.bottomAnchor, constant: 14)])
         configureMenu()
         Task { [weak self, file] in
+            defer { skeleton.removeFromSuperview(); self?.textView.isHidden = false }
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try FileContentPreview.load(file) }.value
                 guard let self else { return }; content = result
+                format.isEnabled = true
                 format.setEnabled(result.text != nil, forSegmentAt: 0)
                 format.selectedSegmentIndex = result.text == nil ? 1 : 0
                 configureMenu(); render()

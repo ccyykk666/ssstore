@@ -64,13 +64,14 @@ final class NativeInstalledIcon: NativePage, UIColorPickerViewControllerDelegate
         if isTinted {
             controls.append(NativeRow(title: "着色颜色", action: working ? nil : { [weak self] in self?.pickColor() }))
         }
-        controls.append(NativeRow(title: working ? "正在提取…" : "提取 PNG", color: .systemBlue,
+        controls.append(NativeRow(title: "提取 PNG", color: .systemBlue,
                                   action: working ? nil : { [weak self] in self?.extract(suffix: selection.2) }))
         if failure != nil, appearance == .standard, model.hasPairing {
             controls.append(NativeRow(title: "通过配对读取默认图标", color: .systemBlue,
                                       action: working || model.busy ? nil : { [weak self] in self?.readPairedIcon() }))
         }
         var sections = [NativeSection(rows: controls)]
+        if working { sections.append(NativeSection(rows: [.placeholder(.product, label: "正在提取图标")])) }
         if let output, FileManager.default.fileExists(atPath: output.file.path) {
             sections.append(NativeSection(rows: [
                 NativeRow(title: "预览图标", detail: output.source, icon: output.file,

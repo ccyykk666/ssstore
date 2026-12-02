@@ -19,6 +19,8 @@ final class NativeApps: NativeSearchPage {
     var filter = Filter.all
     private var menuKey = ""
     private let refreshButton = UIButton(type: .system)
+    private let refreshSkeleton = LoadingSkeletonView(style: .control)
+    private let refreshImage = UIImage(systemName: "arrow.triangle.2.circlepath")
     private let refreshButtonSize: CGFloat = 52
     private let refreshButtonMargin: CGFloat = 12
     init(_ model: AppModel) { super.init(model, title: "ssstore") }
@@ -33,7 +35,7 @@ final class NativeApps: NativeSearchPage {
         var configuration: UIButton.Configuration
         if #available(iOS 26.0, *) { configuration = .prominentGlass() }
         else { configuration = .filled() }
-        configuration.image = UIImage(systemName: "arrow.triangle.2.circlepath")
+        configuration.image = refreshImage
         configuration.cornerStyle = .capsule
         configuration.baseBackgroundColor = .systemBlue
         refreshButton.configuration = configuration
@@ -71,9 +73,21 @@ final class NativeApps: NativeSearchPage {
     }
     override func rows() -> [NativeSection] {
         refreshButton.isEnabled = !model.busy && !model.isRefreshingApps
-        if refreshButton.configuration?.showsActivityIndicator != model.isRefreshingApps {
-            refreshButton.configuration?.showsActivityIndicator = model.isRefreshingApps
-            refreshButton.accessibilityLabel = model.isRefreshingApps ? "正在刷新应用" : "刷新应用"
+        let refreshing = model.isRefreshingApps
+        if refreshing, refreshSkeleton.superview == nil {
+            refreshButton.configuration?.image = nil
+            refreshButton.accessibilityLabel = "正在刷新应用"
+            refreshSkeleton.translatesAutoresizingMaskIntoConstraints = false
+            refreshButton.addSubview(refreshSkeleton)
+            NSLayoutConstraint.activate([
+                refreshSkeleton.centerXAnchor.constraint(equalTo: refreshButton.centerXAnchor),
+                refreshSkeleton.centerYAnchor.constraint(equalTo: refreshButton.centerYAnchor),
+                refreshSkeleton.widthAnchor.constraint(equalToConstant: 22),
+            ])
+        } else if !refreshing, refreshSkeleton.superview != nil {
+            refreshSkeleton.removeFromSuperview()
+            refreshButton.configuration?.image = refreshImage
+            refreshButton.accessibilityLabel = "刷新应用"
         }
         let includeSystem = UserDefaults.standard.bool(forKey: "includeSystemApps")
         let listed = model.records.filter { includeSystem || !$0.installed.isSystem }
@@ -108,6 +122,9 @@ final class NativeApps: NativeSearchPage {
             case .failed: included = matched && record.error != nil
             }
             return included && record.matchesSearchQuery(query)
+        }
+        if refreshing, listed.isEmpty {
+            return [NativeSection(rows: summary), NativeSection(rows: NativeRow.placeholders(.app, count: 5, label: "正在读取应用"))]
         }
         let rows = filtered.map { record -> NativeRow in
             let matched = revealed?.contains(record.id) ?? true
@@ -200,7 +217,11 @@ final class NativeStoreSearch: NativeSearchPage {
             }))
         }
         if let error { sections.append(NativeSection(rows: [NativeRow(title: error, color: .systemRed)])) }
-        if loading || !results.isEmpty { sections.append(NativeSection(title: loading ? "正在搜索…" : "\(results.count) 个结果", rows: results.map { package in NativeRow(title: package.software.name, detail: package.software.sellerName, icon: URL(string: package.software.artworkUrl), action: { [weak self] in guard let self else { return }; push(NativeProduct(model, package: package, region: region)) }, compact: true) })) }
+        if loading {
+            sections.append(NativeSection(rows: NativeRow.placeholders(.app, count: 5, label: "正在搜索")))
+        } else if !results.isEmpty {
+            sections.append(NativeSection(title: "\(results.count) 个结果", rows: results.map { package in NativeRow(title: package.software.name, detail: package.software.sellerName, icon: URL(string: package.software.artworkUrl), action: { [weak self] in guard let self else { return }; push(NativeProduct(model, package: package, region: region)) }, compact: true) }))
+        }
         return sections
     }
     private func regionButton(menu: UIMenu) -> UIBarButtonItem {

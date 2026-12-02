@@ -5,6 +5,7 @@ on:
     paths:
       - 'ssstore/**'
       - 'ShareExtension/**'
+      - 'Shared/**'
       - 'Packages/**'
       - 'Vendor/**'
       - 'project.yml'
