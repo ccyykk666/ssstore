@@ -76,7 +76,7 @@ final class NativeProduct: NativePage {
         let descriptionRow = NativeRow(title: app.description, isDescription: true)
         var header = [NativeRow(title: app.name, detail: app.sellerName, icon: URL(string: app.artworkUrl), badge: app.formattedPrice ?? "—", productHeader: true), descriptionRow]
         header.append(link("版本 \(app.version)") { [weak self] in guard let self else { return }; push(NativeHistory(model, archive: AppPackageArchive(accountID: accountID, region: region, package: package))) })
-        header.append(working ? .placeholder(.disclosure, label: "正在请求下载") : link("下载") { [weak self] in self?.download() })
+        header.append(working ? NativeRow(title: "正在请求下载…") : link("下载") { [weak self] in self?.download() })
         let releaseNotes: NativeRow?
         if let notes = app.releaseNotes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             releaseNotes = NativeRow(title: notes)
@@ -210,7 +210,7 @@ private final class NativeHistoryVersion: NativePage {
         }
         return [
             notes,
-            NativeSection(rows: [working ? .placeholder(.disclosure, label: "正在请求下载") : link("下载") { [weak self] in self?.download() }]),
+            NativeSection(rows: [working ? NativeRow(title: "正在请求下载…") : link("下载") { [weak self] in self?.download() }]),
         ]
     }
 
@@ -256,7 +256,8 @@ final class NativeAccountDetail: NativePage {
             NativeRow(title: "地区", detail: user.account.store),
             NativeRow(title: "Directory Services ID", detail: user.account.directoryServicesIdentifier),
             NativeRow(title: "密码令牌", detail: "••••••••"),
-            working ? .placeholder(.line, label: "正在轮换密码令牌") : link(rotationStatus) { [weak self] in self?.rotateToken() },
+            NativeRow(title: working ? "正在轮换密码令牌…" : rotationStatus, color: .systemBlue,
+                action: working ? nil : { [weak self] in self?.rotateToken() }),
             NativeRow(title: "删除账户", color: .systemRed, action: working ? nil : { [weak self] in
                 self?.confirm("删除账户？") { [weak self] in
                     guard let self else { return }
@@ -370,7 +371,7 @@ final class NativeAddAccount: NativePage {
                 self?.reload()
             }]))
         }
-        if working { sections.append(NativeSection(rows: [.placeholder(.line, label: "正在验证账户")])) }
+        if working { sections.append(NativeSection(rows: [NativeRow(title: "正在验证账户…")])) }
         return sections
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -650,10 +651,7 @@ final class NativeCompatibleInstall: NativePage {
         case .completed(let result): text = (try? result.get()) != nil ? "发送完成" : "发送失败"
         case .broken(let error): text = error.localizedDescription
         }
-        let stage: NativeRow
-        if working { stage = .placeholder(.line, label: "正在检查安装清单") }
-        else if waitingForBackground { stage = .placeholder(.line, label: "正在申请后台执行") }
-        else { stage = NativeRow(title: text) }
+        let stage = NativeRow(title: working ? "正在检查安装清单…" : (waitingForBackground ? "正在申请后台执行…" : text))
         return [NativeSection(rows: [stage, link("安装") { [weak self] in self?.openInstaller() }])]
     }
     private func openInstaller() {

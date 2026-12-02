@@ -56,8 +56,8 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
                 }),
             ]),
             NativeSection(title: "下载管理", rows: [
-                clearingCache ? .placeholder(.line, label: "正在清理缓存") : NativeRow(title: cacheStatus.isEmpty ? "清理缓存" : cacheStatus,
-                    color: .systemBlue, action: working || model.busy ? nil : { [weak self] in self?.clearCache() }),
+                NativeRow(title: clearingCache ? "正在清理缓存…" : (cacheStatus.isEmpty ? "清理缓存" : cacheStatus),
+                    color: .systemBlue, action: clearingCache || working || model.busy ? nil : { [weak self] in self?.clearCache() }),
                 NativeRow(title: "删除全部下载", color: .systemRed, action: { [weak self] in
                     self?.confirm("删除全部下载？") { Downloads.this.removeAll() }
                 }),
@@ -317,7 +317,7 @@ final class NativeInspection: NativePage {
             })
         }
         let readTitle = readsLocal ? "读取本机" : operation == .icon ? "通过配对读取" : "读取"
-        controls.append(NativeRow(title: readTitle, color: .systemBlue,
+        controls.append(NativeRow(title: working ? "正在读取…" : readTitle, color: .systemBlue,
                                   action: canRead ? { [weak self] in self?.read(locally: readsLocal) } : nil))
         if readsLocal && model.hasPairing {
             controls.append(NativeRow(title: "读取配对设备", color: .systemBlue,

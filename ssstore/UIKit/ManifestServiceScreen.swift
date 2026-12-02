@@ -29,15 +29,12 @@ final class NativeManifestService: NativePage {
     override func rows() -> [NativeSection] {
         // Rendering and navigation must use cached state only. In particular,
         // no synchronous Security.framework IPC may run from rows().
-        let loadingCredential = !usingPublicService && credentialState == .loading
         let rows = [
             NativeRow(title: "服务地址", detail: InstallerManifestService.displayAddress,
                 action: working ? nil : { [weak self] in self?.editEndpoint() }),
-            credentialWorkDescription != nil || loadingCredential
-                ? .placeholder(.detail, label: credentialWorkDescription ?? "正在读取访问令牌")
-                : NativeRow(title: "访问令牌", detail: credentialStatus,
+            NativeRow(title: "访问令牌", detail: credentialWorkDescription ?? credentialStatus,
                 action: working || usingPublicService ? nil : { [weak self] in self?.editToken() }),
-            testing ? .placeholder(.line, label: "正在测试连接") : NativeRow(title: probeStatus ?? "测试连接", color: .systemBlue,
+            NativeRow(title: testing ? "正在测试连接…" : (probeStatus ?? "测试连接"), color: .systemBlue,
                 action: working ? nil : { [weak self] in self?.probe() }),
         ]
         var sections = [NativeSection(rows: rows)]
@@ -53,7 +50,7 @@ final class NativeManifestService: NativePage {
     private var credentialStatus: String {
         if usingPublicService { return "公开服务无需设置" }
         return switch credentialState {
-        case .loading: ""
+        case .loading: "正在读取…"
         case .absent: "未设置"
         case .present: "已保存"
         case .unavailable: "暂时无法读取"
