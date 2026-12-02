@@ -71,7 +71,7 @@ final class NativeInstalledIcon: NativePage, UIColorPickerViewControllerDelegate
                                       action: working || model.busy ? nil : { [weak self] in self?.readPairedIcon() }))
         }
         var sections = [NativeSection(rows: controls)]
-        if working { sections.append(NativeSection(rows: [.placeholder(.product, label: "正在提取图标")])) }
+        if working { sections.append(NativeSection(rows: [.placeholder(.product(showsPrice: false), label: "正在提取图标")])) }
         if let output, FileManager.default.fileExists(atPath: output.file.path) {
             sections.append(NativeSection(rows: [
                 NativeRow(title: "预览图标", detail: output.source, icon: output.file,
