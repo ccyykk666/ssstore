@@ -64,8 +64,14 @@ def main():
     repo = args.repository
     output = args.output
     # Never execute source from the downloaded artifact. Only inspect its IPA.
-    response = json.loads(gh("api", f"repos/{repo}/actions/workflows/build-ios.yml/runs?branch=main&status=success&per_page=100"))
-    run = select_run(response["workflow_runs"], repo)
+    runs_url = f"repos/{repo}/actions/workflows/build-ios.yml/runs?branch=main&per_page=100"
+    # The status-filtered index can lag behind completed runs.
+    response = json.loads(gh("api", runs_url))
+    try:
+        run = select_run(response["workflow_runs"], repo)
+    except ValueError:
+        response = json.loads(gh("api", runs_url + "&status=success"))
+        run = select_run(response["workflow_runs"], repo)
     output.mkdir(parents=True, exist_ok=True)
     download = output / "download"
     download.mkdir(exist_ok=True)

@@ -23,7 +23,9 @@ class PublicationTests(unittest.TestCase):
         return dict(run, **overrides)
 
     def test_select_newest_build_even_when_completion_order_differs(self):
-        self.assertEqual(publication.select_run([self.run_data(56), self.run_data(55)], "owner/repo")["run_number"], 56)
+        runs = [self.run_data(58, status="in_progress", conclusion=None), self.run_data(57, conclusion="failure"),
+                self.run_data(56), self.run_data(55)]
+        self.assertEqual(publication.select_run(runs, "owner/repo")["run_number"], 56)
 
     def test_reject_untrusted_or_failed_builds(self):
         for override in [dict(conclusion="failure"), dict(head_branch="feature"), dict(event="pull_request"),
