@@ -19,8 +19,6 @@ final class NativeApps: NativeSearchPage {
     var filter = Filter.all
     private var menuKey = ""
     private let refreshButton = UIButton(type: .system)
-    private let refreshSkeleton = LoadingSkeletonView(style: .control)
-    private let refreshImage = UIImage(systemName: "arrow.triangle.2.circlepath")
     private let refreshButtonSize: CGFloat = 52
     private let refreshButtonMargin: CGFloat = 12
     init(_ model: AppModel) { super.init(model, title: "ssstore") }
@@ -35,14 +33,15 @@ final class NativeApps: NativeSearchPage {
         var configuration: UIButton.Configuration
         if #available(iOS 26.0, *) { configuration = .prominentGlass() }
         else { configuration = .filled() }
-        configuration.image = refreshImage
+        configuration.image = UIImage(systemName: "arrow.triangle.2.circlepath")
         configuration.cornerStyle = .capsule
         configuration.baseBackgroundColor = .systemBlue
         refreshButton.configuration = configuration
         refreshButton.accessibilityLabel = "刷新应用"
         refreshButton.translatesAutoresizingMaskIntoConstraints = false
         refreshButton.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
+            guard let self, !self.model.busy, !self.model.isRefreshingApps else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             Task { await self.model.refreshApps() }
         }, for: .touchUpInside)
         tableView.contentInset.bottom += refreshButtonSize + 2 * refreshButtonMargin
@@ -59,6 +58,7 @@ final class NativeApps: NativeSearchPage {
             refreshButton.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: -26),
             refreshButton.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor, constant: -refreshButtonMargin),
         ])
+        updateRefreshButton()
     }
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
@@ -71,24 +71,29 @@ final class NativeApps: NativeSearchPage {
     func didDismissSearchController(_ searchController: UISearchController) {
         refreshButton.isHidden = false
     }
-    override func rows() -> [NativeSection] {
-        refreshButton.isEnabled = !model.busy && !model.isRefreshingApps
+    private func updateRefreshButton() {
         let refreshing = model.isRefreshingApps
-        if refreshing, refreshSkeleton.superview == nil {
-            refreshButton.configuration?.image = nil
-            refreshButton.accessibilityLabel = "正在刷新应用"
-            refreshSkeleton.translatesAutoresizingMaskIntoConstraints = false
-            refreshButton.addSubview(refreshSkeleton)
-            NSLayoutConstraint.activate([
-                refreshSkeleton.centerXAnchor.constraint(equalTo: refreshButton.centerXAnchor),
-                refreshSkeleton.centerYAnchor.constraint(equalTo: refreshButton.centerYAnchor),
-                refreshSkeleton.widthAnchor.constraint(equalToConstant: 22),
-            ])
-        } else if !refreshing, refreshSkeleton.superview != nil {
-            refreshSkeleton.removeFromSuperview()
-            refreshButton.configuration?.image = refreshImage
-            refreshButton.accessibilityLabel = "刷新应用"
+        refreshButton.isEnabled = refreshing || !model.busy
+        refreshButton.accessibilityLabel = refreshing ? "正在刷新应用" : "刷新应用"
+        guard let layer = refreshButton.imageView?.layer else { return }
+        let key = "refreshRotation"
+        guard refreshing, !UIAccessibility.isReduceMotionEnabled else {
+            layer.removeAnimation(forKey: key)
+            return
         }
+        guard layer.animation(forKey: key) == nil else { return }
+        let rotation = CABasicAnimation(keyPath: "transform.rotation.z")
+        rotation.fromValue = 0
+        rotation.toValue = 2 * Double.pi
+        rotation.duration = 0.85
+        rotation.repeatCount = .infinity
+        rotation.timingFunction = CAMediaTimingFunction(name: .linear)
+        layer.add(rotation, forKey: key)
+    }
+
+    override func rows() -> [NativeSection] {
+        updateRefreshButton()
+        let refreshing = model.isRefreshingApps
         let includeSystem = UserDefaults.standard.bool(forKey: "includeSystemApps")
         let listed = model.records.filter { includeSystem || !$0.installed.isSystem }
         let progress = model.matchProgress.flatMap { $0.scope == model.country ? $0 : nil }

@@ -3,12 +3,12 @@ import UIKit
 @MainActor
 final class LoadingSkeletonView: UIView {
     enum Style: Equatable {
-        case line, detail, app, product, paragraph, control
+        case line, detail, app, product, paragraph
 
         var height: CGFloat {
             switch self {
             case .line: 20
-            case .detail, .control: 34
+            case .detail: 34
             case .app: 46
             case .product: 52
             case .paragraph: 66
@@ -79,11 +79,8 @@ final class LoadingSkeletonView: UIView {
             for (index, y) in stride(from: (pitch - lineHeight) / 2, through: bounds.height - lineHeight, by: pitch).enumerated() {
                 bar(y: y, width: width * widths[index % widths.count], height: lineHeight)
             }
-        case .control:
-            bar(y: center - 7, width: width, height: 5, radius: 2.5)
-            bar(y: center + 3, width: width * 0.65, height: 5, radius: 2.5)
         }
-        let color = style == .control ? UIColor.white.withAlphaComponent(0.8) : UIColor.label.withAlphaComponent(0.13)
+        let color = UIColor.label.withAlphaComponent(0.13)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shapes.frame = bounds
