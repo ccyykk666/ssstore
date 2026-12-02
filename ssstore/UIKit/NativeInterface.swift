@@ -50,10 +50,6 @@ struct NativeRow {
         NativeRow(title: label, skeleton: style)
     }
 
-    static func placeholders(_ style: LoadingSkeletonView.Style, count: Int, label: String) -> [NativeRow] {
-        (0..<count).map { .placeholder(style, label: $0 == 0 ? label : "") }
-    }
-
     func hasSameContent(as other: NativeRow) -> Bool {
         title == other.title && detail == other.detail && icon == other.icon && color == other.color &&
         badge == other.badge && metrics == other.metrics && compact == other.compact &&
@@ -241,6 +237,12 @@ final class NativeMetricCell: UITableViewCell {
 struct NativeSection {
     var title: String = ""
     var rows: [NativeRow]
+    var loadingStart: Int? = nil
+
+    static func loading(_ style: LoadingSkeletonView.Style, label: String,
+                        title: String = "", after rows: [NativeRow] = []) -> NativeSection {
+        NativeSection(title: title, rows: rows + [.placeholder(style, label: label)], loadingStart: rows.count)
+    }
 }
 
 @MainActor
@@ -254,6 +256,7 @@ class NativePage: UITableViewController, NativeSheetContent {
     private var swipingRow = false
     private var reloadAfterSwipe = false
     private var reloadAfterTransition = false
+    private var loadingRowCount: Int?
     var working = false
     init(_ model: AppModel, title: String) {
         self.model = model
@@ -286,6 +289,32 @@ class NativePage: UITableViewController, NativeSheetContent {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         (navigationController as? NativeFittingNavigation)?.updateContentSize()
+        updateLoadingRowCount()
+    }
+
+    private func updateLoadingRowCount() {
+        guard let section = sections.firstIndex(where: { $0.loadingStart != nil }),
+              let start = sections[section].loadingStart,
+              let style = sections[section].rows[start].skeleton else { return }
+        let firstIndex = IndexPath(row: start, section: section)
+        let first = tableView.rectForRow(at: firstIndex)
+        let last = tableView.rectForRow(at: IndexPath(row: sections[section].rows.count - 1, section: section))
+        guard first.height > 0 else { return }
+        let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
+        let keyboard = tableView.keyboardLayoutGuide.layoutFrame
+        let visibleBottom = keyboard.isEmpty ? viewport.maxY : min(viewport.maxY, keyboard.minY)
+        let followingHeight = max(0, tableView.contentSize.height - last.maxY)
+        let available = visibleBottom - max(viewport.minY, first.minY) - followingHeight
+        let rowHeight = tableView.cellForRow(at: firstIndex)?.bounds.height ?? LoadingSkeletonCell.rowHeight(for: style)
+        let count = skeletonRows(fitting: available, rowHeight: rowHeight)
+        guard count != loadingRowCount else { return }
+        loadingRowCount = count
+        if count != sections[section].rows.count - start { scheduleReload() }
+    }
+
+    private func skeletonRows(fitting height: CGFloat, rowHeight: CGFloat) -> Int {
+        guard height.isFinite, height > 0, rowHeight.isFinite, rowHeight > 0 else { return 1 }
+        return max(1, Int(ceil(height / rowHeight)))
     }
     func scheduleReload() {
         guard !scheduled, viewIfLoaded?.window != nil else { return }
@@ -313,7 +342,17 @@ class NativePage: UITableViewController, NativeSheetContent {
             reloadAfterTransition = false
         }
         let previous = sections
-        withObservationTracking { sections = rows() } onChange: { [weak self] in
+        withObservationTracking {
+            sections = rows()
+            if let section = sections.firstIndex(where: { $0.loadingStart != nil }),
+               let start = sections[section].loadingStart, let style = sections[section].rows[start].skeleton {
+                let height = tableView.bounds.inset(by: tableView.adjustedContentInset).height
+                let count = loadingRowCount ?? skeletonRows(fitting: height, rowHeight: LoadingSkeletonCell.rowHeight(for: style))
+                sections[section].rows += Array(repeating: .placeholder(style), count: count - 1)
+            } else {
+                loadingRowCount = nil
+            }
+        } onChange: { [weak self] in
             Task { @MainActor in self?.scheduleReload() }
         }
         if previous.count == sections.count && zip(previous, sections).allSatisfy({ before, after in

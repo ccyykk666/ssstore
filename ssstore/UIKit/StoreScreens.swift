@@ -123,9 +123,6 @@ final class NativeHistory: NativePage {
     override func rows() -> [NativeSection] {
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [UIAction(title: "加载更多", image: UIImage(systemName: "list.bullet.below.rectangle")) { [weak self] _ in self?.archive.populateNextVersionItems() }, UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.archive.loadHistory(force: true) }]))
         var rows: [NativeRow] = []
-        if archive.isLoadingIndex {
-            rows += NativeRow.placeholders(.line, count: archive.versionIdentifiers.isEmpty ? 5 : 1, label: "正在加载历史版本")
-        }
         if let error = archive.error { rows.append(NativeRow(title: error, color: .systemOrange)) }
         versionRowOffset = rows.count
         displayedVersionIDs = archive.versionIdentifiers
@@ -146,7 +143,8 @@ final class NativeHistory: NativePage {
                 rows.append(NativeRow(title: key, detail: archive.metadataErrors[key] ?? "点按加载", action: { [weak self] in self?.archive.populateVersionItem(for: key, retry: true) }))
             }
         }
-        if archive.canLoadEarlierVersions && !archive.isLoadingIndex { rows.append(link("加载更早版本") { [weak self] in self?.archive.loadEarlierVersions() }) }
+        if archive.isLoadingIndex { return [.loading(.line, label: "正在加载历史版本", after: rows)] }
+        if archive.canLoadEarlierVersions { rows.append(link("加载更早版本") { [weak self] in self?.archive.loadEarlierVersions() }) }
         return [NativeSection(rows: rows)]
     }
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
@@ -184,12 +182,16 @@ private final class NativeHistoryVersion: NativePage {
     }
 
     override func rows() -> [NativeSection] {
-        let notes: NativeRow
-        if let text = archive.historyMetadata[versionID]?.releaseNotes { notes = NativeRow(title: text) }
-        else if archive.isLoadingIndex { notes = .placeholder(.paragraph, label: "正在加载更新日志") }
-        else { notes = NativeRow(title: "暂无更新日志") }
+        let notes: NativeSection
+        if let text = archive.historyMetadata[versionID]?.releaseNotes {
+            notes = NativeSection(title: "新功能", rows: [NativeRow(title: text)])
+        } else if archive.isLoadingIndex {
+            notes = .loading(.paragraph, label: "正在加载更新日志", title: "新功能")
+        } else {
+            notes = NativeSection(title: "新功能", rows: [NativeRow(title: "暂无更新日志")])
+        }
         return [
-            NativeSection(title: "新功能", rows: [notes]),
+            notes,
             NativeSection(rows: [working ? .placeholder(.line, label: "正在请求下载") : link("下载") { [weak self] in self?.download() }]),
         ]
     }

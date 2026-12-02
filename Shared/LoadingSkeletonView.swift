@@ -32,7 +32,7 @@ final class LoadingSkeletonView: UIView {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         layer.addSublayer(shapes)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: LoadingSkeletonView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (view: LoadingSkeletonView, _) in
             view.setNeedsLayout()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged(_:)),
@@ -73,8 +73,11 @@ final class LoadingSkeletonView: UIView {
             bar(x: textStart, y: center - 12, width: (width - textStart) * 0.68, height: 11)
             bar(x: textStart, y: center + 6, width: (width - textStart) * 0.44, height: 8)
         case .paragraph:
-            for (index, fraction) in [CGFloat(0.96), 0.83, 0.91, 0.56].enumerated() {
-                bar(y: center - 29 + CGFloat(index) * 16, width: width * fraction, height: 9)
+            let pitch = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traitCollection).lineHeight
+            let lineHeight = pitch * 0.56
+            let widths: [CGFloat] = [0.96, 0.83, 0.91, 0.56]
+            for (index, y) in stride(from: (pitch - lineHeight) / 2, through: bounds.height - lineHeight, by: pitch).enumerated() {
+                bar(y: y, width: width * widths[index % widths.count], height: lineHeight)
             }
         case .control:
             bar(y: center - 7, width: width, height: 5, radius: 2.5)
@@ -113,7 +116,12 @@ final class LoadingSkeletonView: UIView {
 @MainActor
 final class LoadingSkeletonCell: UITableViewCell {
     static let reuseID = "loadingSkeleton"
+    private static let padding: CGFloat = 11
     private let skeleton = LoadingSkeletonView()
+
+    static func rowHeight(for style: LoadingSkeletonView.Style) -> CGFloat {
+        style.height + 2 * padding
+    }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -124,8 +132,8 @@ final class LoadingSkeletonCell: UITableViewCell {
         NSLayoutConstraint.activate([
             skeleton.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             skeleton.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            skeleton.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 11),
-            skeleton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -11),
+            skeleton.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.padding),
+            skeleton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.padding),
         ])
     }
 

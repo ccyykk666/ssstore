@@ -25,9 +25,7 @@ final class NativeFileContents: UIViewController {
         notice.textColor = .secondaryLabel; notice.numberOfLines = 0
         let controls = UIStackView(arrangedSubviews: [format, notice]); controls.axis = .vertical; controls.spacing = 10
         controls.translatesAutoresizingMaskIntoConstraints = false; textView.translatesAutoresizingMaskIntoConstraints = false
-        let skeleton = UIStackView(arrangedSubviews: (0..<3).map { _ in LoadingSkeletonView(style: .paragraph) })
-        skeleton.axis = .vertical
-        skeleton.spacing = 12
+        let skeleton = LoadingSkeletonView(style: .paragraph)
         skeleton.isAccessibilityElement = true
         skeleton.accessibilityLabel = "正在读取文件"
         skeleton.translatesAutoresizingMaskIntoConstraints = false
@@ -38,7 +36,8 @@ final class NativeFileContents: UIViewController {
             textView.topAnchor.constraint(equalTo: controls.bottomAnchor, constant: 8), textView.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
             textView.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12), textView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
             skeleton.leadingAnchor.constraint(equalTo: controls.leadingAnchor), skeleton.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
-            skeleton.topAnchor.constraint(equalTo: controls.bottomAnchor, constant: 14)])
+            skeleton.topAnchor.constraint(equalTo: controls.bottomAnchor, constant: 14),
+            skeleton.bottomAnchor.constraint(equalTo: safe.bottomAnchor)])
         configureMenu()
         Task { [weak self, file] in
             defer { skeleton.removeFromSuperview(); self?.textView.isHidden = false }

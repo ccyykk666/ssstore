@@ -115,7 +115,7 @@ final class NativeIgnored: NativePage {
     override func rows() -> [NativeSection] {
         ids = model.ignoredApps.visibleBundleIDs.sorted()
         if working, ids.isEmpty {
-            return [NativeSection(rows: NativeRow.placeholders(.app, count: 3, label: "正在读取已忽略应用"))]
+            return [.loading(.app, label: "正在读取已忽略应用")]
         }
         if ids.isEmpty { return [NativeSection(rows: [NativeRow(title: "暂无已忽略应用", color: .secondaryLabel)])] }
         return [NativeSection(rows: ids.map { id in NativeRow(title: model.ignoredApps.names[id] ?? id, detail: id, icon: model.localIconURL(for: model.ignoredApps.application(for: id)) ?? model.ignoredApps.iconURLs?[id], compact: true) })]
@@ -325,7 +325,7 @@ final class NativeInspection: NativePage {
         }
         var sections = [NativeSection(rows: controls)]
         if working {
-            sections.append(NativeSection(rows: NativeRow.placeholders(.detail, count: 3, label: "正在读取数据")))
+            sections.append(.loading(.detail, label: "正在读取数据"))
         }
         if let failure { sections.append(NativeSection(rows: [NativeRow(title: failure, color: .systemOrange)])) }
         if let result {
@@ -444,7 +444,7 @@ final class NativeArchiveFiles: NativeSearchPage {
     }
     override func rows() -> [NativeSection] {
         if working, entries.isEmpty {
-            return [NativeSection(rows: NativeRow.placeholders(.line, count: 5, label: "正在读取安装包内容"))]
+            return [.loading(.line, label: "正在读取安装包内容")]
         }
         let rows = entries.filter { entry in
             let stripped = entry.path.hasSuffix("/") ? String(entry.path.dropLast()) : entry.path

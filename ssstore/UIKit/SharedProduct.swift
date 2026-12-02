@@ -40,8 +40,7 @@ final class NativeSharedProduct: NativePage {
     override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); request?.cancel(); request = nil }
     override func rows() -> [NativeSection] {
         if let failure { return [NativeSection(rows: [NativeRow(title: failure, color: .secondaryLabel), link("重试") { [weak self] in self?.loadProduct() }])] }
-        return [NativeSection(rows: [.placeholder(.product, label: "正在载入应用信息"), .placeholder(.paragraph),
-                                     .placeholder(.line), .placeholder(.line)])]
+        return [.loading(.line, label: "", after: [.placeholder(.product, label: "正在载入应用信息"), .placeholder(.paragraph)])]
     }
     private func loadProduct() {
         request?.cancel(); failure = nil; reload()

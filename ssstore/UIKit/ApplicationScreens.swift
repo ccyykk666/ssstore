@@ -124,7 +124,7 @@ final class NativeApps: NativeSearchPage {
             return included && record.matchesSearchQuery(query)
         }
         if refreshing, listed.isEmpty {
-            return [NativeSection(rows: summary), NativeSection(rows: NativeRow.placeholders(.app, count: 5, label: "正在读取应用"))]
+            return [NativeSection(rows: summary), .loading(.app, label: "正在读取应用")]
         }
         let rows = filtered.map { record -> NativeRow in
             let matched = revealed?.contains(record.id) ?? true
@@ -218,7 +218,7 @@ final class NativeStoreSearch: NativeSearchPage {
         }
         if let error { sections.append(NativeSection(rows: [NativeRow(title: error, color: .systemRed)])) }
         if loading {
-            sections.append(NativeSection(rows: NativeRow.placeholders(.app, count: 5, label: "正在搜索")))
+            sections.append(.loading(.app, label: "正在搜索"))
         } else if !results.isEmpty {
             sections.append(NativeSection(title: "\(results.count) 个结果", rows: results.map { package in NativeRow(title: package.software.name, detail: package.software.sellerName, icon: URL(string: package.software.artworkUrl), action: { [weak self] in guard let self else { return }; push(NativeProduct(model, package: package, region: region)) }, compact: true) }))
         }
