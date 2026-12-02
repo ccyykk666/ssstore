@@ -439,9 +439,10 @@ class NativePage: UITableViewController, NativeSheetContent {
         if let action = row.accessoryAction {
             let button = UIButton(type: .system)
             button.addAction(action, for: .touchUpInside)
-            var configuration = UIButton.Configuration.bordered()
+            var configuration = UIButton.Configuration.filled()
             configuration.title = action.title; configuration.cornerStyle = .capsule
-            configuration.baseForegroundColor = .systemBlue
+            configuration.baseBackgroundColor = .systemBlue
+            configuration.baseForegroundColor = .white
             button.configuration = configuration
             button.isEnabled = !action.attributes.contains(.disabled)
             button.sizeToFit(); cell.accessoryView = button
