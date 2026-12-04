@@ -53,16 +53,19 @@ class Downloads {
     /// sidebar, and AppDelegate observers and re-render the whole TabView.
     /// Refresh it only when a status actually transitions.
     private(set) var runningTaskCount: Int = 0
+    private(set) var downloadingTaskCount: Int = 0
 
-    private func refreshRunningTaskCount() {
+    private func refreshTaskCounts() {
         runningTaskCount = manifests.count(where: { [.pending, .downloading, .processing].contains($0.state.status) })
+        let downloading = manifests.count(where: { $0.state.status == .downloading })
+        if downloadingTaskCount != downloading { downloadingTaskCount = downloading }
     }
 
     private init() {
         for idx in manifests.indices {
             manifests[idx].state.resetIfNotCompleted()
         }
-        refreshRunningTaskCount()
+        refreshTaskCounts()
     }
 
     func saveManifests() {
@@ -108,14 +111,14 @@ class Downloads {
         request.state.resetIfNotCompleted()
         request.state.speed = ""
         if #available(iOS 26.0, *) { DownloadBackgroundExecution.shared.finish(request) }
-        refreshRunningTaskCount()
+        refreshTaskCounts()
         saveManifests()
     }
 
     func resume(request: PackageManifest) {
         request.state.start()
         if let processing = processingTasks[request.id] {
-            refreshRunningTaskCount(); saveManifests()
+            refreshTaskCounts(); saveManifests()
             Task { [weak self] in
                 await processing.value
                 guard let self, request.state.status == .pending,
@@ -124,7 +127,7 @@ class Downloads {
             }
             return
         }
-        refreshRunningTaskCount()
+        refreshTaskCounts()
         if #available(iOS 26.0, *) {
             DownloadBackgroundExecution.shared.begin(request) { [weak self] in self?.startTransfer(request: request) }
         } else { startTransfer(request: request) }
@@ -140,7 +143,7 @@ class Downloads {
             state.speed = Self.speedFormatter.string(fromByteCount: speed) + "/s"
             request.state = state
             if #available(iOS 26.0, *) { DownloadBackgroundExecution.shared.update(request) }
-            if !wasDownloading { self.refreshRunningTaskCount() }
+            if !wasDownloading { self.refreshTaskCounts() }
         } completion: { [weak self] result in
             guard let self else { return }
             guard self.manifests.contains(where: { $0.id == request.id }),
@@ -152,7 +155,7 @@ class Downloads {
             case let .success(file):
                 request.state.status = .processing; request.state.percent = 1; request.state.speed = ""
                 if #available(iOS 26.0, *) { DownloadBackgroundExecution.shared.update(request) }
-                self.refreshRunningTaskCount()
+                self.refreshTaskCounts()
                 let package = request.package
                 let target = request.targetLocation
                 let signatures = request.signatures
@@ -179,12 +182,12 @@ class Downloads {
                     }
                     self.processingTasks.removeValue(forKey: request.id)
                     if #available(iOS 26.0, *) { DownloadBackgroundExecution.shared.finish(request) }
-                    self.refreshRunningTaskCount(); self.saveManifests()
+                    self.refreshTaskCounts(); self.saveManifests()
                 }
             case let .failure(error):
                 request.state.error = error.localizedDescription
                 if #available(iOS 26.0, *) { DownloadBackgroundExecution.shared.finish(request) }
-                self.refreshRunningTaskCount(); self.saveManifests()
+                self.refreshTaskCounts(); self.saveManifests()
             }
         }
     }
@@ -231,7 +234,7 @@ class Downloads {
         if #available(iOS 26.0, *) { DownloadBackgroundExecution.shared.finish(request) }
         request.delete()
         manifests.removeAll(where: { $0.id == request.id })
-        refreshRunningTaskCount()
+        refreshTaskCounts()
     }
 
     func restart(request: PackageManifest) {

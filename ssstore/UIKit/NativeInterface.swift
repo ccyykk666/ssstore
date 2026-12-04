@@ -676,15 +676,30 @@ final class NativeTabs: UITabBarController, UITabBarControllerDelegate {
     required init?(coder: NSCoder) { fatalError() }
     override func viewDidLoad() {
         super.viewDidLoad(); delegate = self
-        let pages: [(UIViewController, String, String)] = [(apps, "应用", "square.stack.3d.up"), (NativeData(model), "数据", "chart.bar.xaxis"), (NativeDownloads(model), "下载", "arrow.down.circle"), (store, "搜索", "magnifyingglass")]
+        let downloads = NativeDownloads(model)
+        let pages: [(UIViewController, String, String)] = [(apps, "应用", "square.stack.3d.up"), (NativeData(model), "数据", "chart.bar.xaxis"), (downloads, "下载", "arrow.down.circle"), (store, "搜索", "magnifyingglass")]
         viewControllers = pages.map { page, title, icon in
             let nav = UINavigationController(rootViewController: page)
             nav.navigationBar.prefersLargeTitles = true
             nav.tabBarItem = UITabBarItem(title: title, image: UIImage(systemName: icon), selectedImage: nil)
+            if page === downloads { updateDownloadBadge(on: nav.tabBarItem) }
             return nav
         }
         if #available(iOS 26.0, *) { tabBarMinimizeBehavior = .never }
     }
+
+    private func updateDownloadBadge(on item: UITabBarItem) {
+        let count = withObservationTracking {
+            Downloads.this.downloadingTaskCount
+        } onChange: { [weak self, weak item] in
+            Task { @MainActor in
+                guard let item else { return }
+                self?.updateDownloadBadge(on: item)
+            }
+        }
+        item.badgeValue = count > 0 ? String(count) : nil
+    }
+
     func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
         if viewController === viewControllers?.first, presentedViewController == nil,
            let nav = viewController as? UINavigationController {
