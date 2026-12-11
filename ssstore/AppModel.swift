@@ -49,7 +49,8 @@ final class AppModel: ObservableObject {
         pairingConnection = prefs.string(forKey: "pairingConnection").flatMap(PairingConnection.init(rawValue:)) ?? .thirdParty
         host = prefs.string(forKey: "host") ?? PairingLoopback.peerAddress
         // Migrate the removed classic transport without retaining its default port.
-        let initialPort = prefs.string(forKey: "pairingMode") == "传统 Lockdown" ? "49152" : (prefs.string(forKey: "port") ?? "49152")
+        let savedPort = prefs.string(forKey: "pairingMode") == "传统 Lockdown" ? nil : prefs.string(forKey: "port")
+        let initialPort = savedPort ?? String(PairingLoopback.port)
         port = initialPort
         prefs.set("Remote Pairing", forKey: "pairingMode")
         prefs.set(initialPort, forKey: "port")
@@ -89,16 +90,21 @@ final class AppModel: ObservableObject {
         saveIgnoredApps()
     }
 
+    var canChangePairingConnection: Bool { !busy && !pairingController.isActive }
+
     func selectPairingConnection(_ connection: PairingConnection) async throws {
-        guard !busy, !pairingController.isActive, connection != pairingConnection else { return }
+        guard canChangePairingConnection, connection != pairingConnection else { return }
         busy = true
         defer { busy = false }
-        if connection == .thirdParty { try await pairingLoopback.disconnect() }
+        switch connection {
+        case .thirdParty: try await pairingLoopback.disconnect()
+        case .builtIn: await pairingLoopback.refreshStatus()
+        }
         pairingConnection = connection
     }
 
     func togglePairingLoopback() async throws {
-        guard pairingConnection == .builtIn, !busy, !pairingController.isActive else { return }
+        guard pairingConnection == .builtIn, canChangePairingConnection else { return }
         busy = true
         defer { busy = false }
         if pairingLoopback.canStop { try await pairingLoopback.disconnect() }
@@ -116,6 +122,17 @@ final class AppModel: ObservableObject {
         return (host.trimmingCharacters(in: .whitespacesAndNewlines), number)
     }
 
+    // The device bridge blocks its caller. Queue completion after its main-queue
+    // progress and inventory callbacks so they cannot overwrite the final state.
+    private func runDeviceOperation<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try operation() }
+                DispatchQueue.main.async { continuation.resume(with: result) }
+            }
+        }
+    }
+
     @discardableResult
     func scan() async -> Bool {
         guard !busy else { return false }
@@ -129,29 +146,23 @@ final class AppModel: ObservableObject {
         scanWarning = ""
         do {
             let (address, number) = try await pairingEndpoint()
-            let data: Data = try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    do {
-                        let data = try DeviceScanner.scan(pairingPath: path, host: address, port: number, bundleID: nil,
-                            iconsDirectory: iconsPath, ignoredBundleIDs: ignoredBundleIDs, inventory: { data in
-                                DispatchQueue.main.async {
-                                    do {
-                                        let apps = try InventoryParser.parse(data)
-                                        self.merge(apps, origin: "本机读取")
-                                    }
-                                    catch { self.message = error.localizedDescription }
-                                }
-                            }, progress: { text in
-                                DispatchQueue.main.async { self.activity = text }
-                            }, warning: { text in
-                                DispatchQueue.main.async {
-                                    self.scanWarning += (self.scanWarning.isEmpty ? "" : "\n") + text
-                                }
-                            })
-                        DispatchQueue.main.async { continuation.resume(returning: data) }
-                    }
-                    catch { DispatchQueue.main.async { continuation.resume(throwing: error) } }
-                }
+            let data = try await runDeviceOperation {
+                try DeviceScanner.scan(pairingPath: path, host: address, port: number, bundleID: nil,
+                    iconsDirectory: iconsPath, ignoredBundleIDs: ignoredBundleIDs, inventory: { data in
+                        DispatchQueue.main.async {
+                            do {
+                                let apps = try InventoryParser.parse(data)
+                                self.merge(apps, origin: "本机读取")
+                            }
+                            catch { self.message = error.localizedDescription }
+                        }
+                    }, progress: { text in
+                        DispatchQueue.main.async { self.activity = text }
+                    }, warning: { text in
+                        DispatchQueue.main.async {
+                            self.scanWarning += (self.scanWarning.isEmpty ? "" : "\n") + text
+                        }
+                    })
             }
             // The final inventory includes InstallationProxy's version metadata.
             // Merge it before starting version queries, even if a UI callback is queued.
@@ -171,7 +182,7 @@ final class AppModel: ObservableObject {
         guard await scan() else { return }
         // System apps are read with the inventory and have no store lookup.
         recordMatches(records.filter { $0.installed.isSystem }, scope: country)
-        checkUpdates(force: true)
+        checkUpdates()
         await checkTask?.value
     }
 
@@ -194,14 +205,10 @@ final class AppModel: ObservableObject {
                 result = InspectionResult(value: localDisplayConfiguration(traits))
             } else {
                 let (address, number) = try await pairingEndpoint()
-                let data: Data = try await withCheckedThrowingContinuation { continuation in
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        do {
-                            let options: [String: Any] = ["bundleID": bundleID, "path": path, "source": source ?? operation.rawValue]
-                            continuation.resume(returning: try DeviceInspector.run(pairingPath: pairingPath, host: address, port: number,
-                                operation: operation.rawValue, options: options, outputDirectory: folder.path))
-                        } catch { continuation.resume(throwing: error) }
-                    }
+                let data = try await runDeviceOperation {
+                    let options: [String: Any] = ["bundleID": bundleID, "path": path, "source": source ?? operation.rawValue]
+                    return try DeviceInspector.run(pairingPath: pairingPath, host: address, port: number,
+                        operation: operation.rawValue, options: options, outputDirectory: folder.path)
                 }
                 result = try JSONDecoder().decode(InspectionResult.self, from: data)
             }
@@ -305,22 +312,17 @@ final class AppModel: ObservableObject {
         if !continued { installationBackgroundNotice = "后台执行时间有限，请保持 App 在前台。" }
         try Task.checkCancellation()
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    do {
-                        try DeviceInstaller.install(pairingPath: pairingPath, host: address, port: number,
-                            packagePath: url.path, bundleID: bundleID, isCancelled: { cancellation.isCancelled }) { stage, fraction in
-                                DispatchQueue.main.async {
-                                    guard !cancellation.isCancelled else { return }
-                                    self.activity = stage
-                                    execution.update(completed: Int64(min(1, max(0, fraction)) * 1000), name: name,
-                                        subtitle: stage + " · \(Int(min(1, max(0, fraction)) * 100))%")
-                                    progress(stage, fraction)
-                                }
-                            }
-                        continuation.resume(returning: ())
-                    } catch { continuation.resume(throwing: error) }
-                }
+            try await runDeviceOperation {
+                try DeviceInstaller.install(pairingPath: pairingPath, host: address, port: number,
+                    packagePath: url.path, bundleID: bundleID, isCancelled: { cancellation.isCancelled }) { stage, fraction in
+                        DispatchQueue.main.async {
+                            guard !cancellation.isCancelled else { return }
+                            self.activity = stage
+                            execution.update(completed: Int64(min(1, max(0, fraction)) * 1000), name: name,
+                                subtitle: stage + " · \(Int(min(1, max(0, fraction)) * 100))%")
+                            progress(stage, fraction)
+                        }
+                    }
             }
         } onCancel: { cancellation.cancel() }
         succeeded = true
@@ -366,14 +368,10 @@ final class AppModel: ObservableObject {
         let iconsPath = iconsDirectory.path
         do {
             let (address, number) = try await pairingEndpoint()
-            let data: Data = try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(with: Result {
-                        try DeviceScanner.scan(pairingPath: path, host: address, port: number, bundleID: bundleID,
-                            iconsDirectory: iconsPath, ignoredBundleIDs: [], inventory: { _ in },
-                            progress: { _ in }, warning: { _ in })
-                    })
-                }
+            let data = try await runDeviceOperation {
+                try DeviceScanner.scan(pairingPath: path, host: address, port: number, bundleID: bundleID,
+                    iconsDirectory: iconsPath, ignoredBundleIDs: [], inventory: { _ in },
+                    progress: { _ in }, warning: { _ in })
             }
             guard var app = try InventoryParser.parse(data).first(where: { $0.id == bundleID }),
                   app.version == refresh.version, refresh.build == nil || app.build == refresh.build else { return false }
@@ -502,21 +500,15 @@ final class AppModel: ObservableObject {
         catch { message = "保存忽略名单失败：\(error.localizedDescription)" }
     }
 
-    func checkUpdates(only id: String? = nil, force: Bool = false) {
+    private func checkUpdates() {
         guard !busy else { return }
-        let targets = records.filter { !$0.installed.isSystem }
-        // Explicit selection includes system apps; default excludes apps updated with iOS.
-        let ids = Set(id.map { [$0] } ?? targets.map(\.id))
-        guard !ids.isEmpty else {
+        let pending = records.filter { !$0.installed.isSystem }
+        guard !pending.isEmpty else {
             if records.isEmpty { message = "请先读取应用。" }
             return
         }
+        let ids = Set(pending.map(\.id))
         let region = country
-        let refresh = force || id != nil
-        let selected = records.filter { ids.contains($0.id) }
-        let cached = selected.filter { !refresh && $0.error == nil && AppleLookup.isFresh($0.release, country: region) }
-        let cachedIDs = Set(cached.map(\.id))
-        let pending = selected.filter { !cachedIDs.contains($0.id) }
         let batches = AppleLookup.batches(bundleIDs: pending.map(\.effectiveBundleID))
         var knownStoreIDs: [String: String] = [:]
         for record in pending {
@@ -526,7 +518,6 @@ final class AppModel: ObservableObject {
         }
         busy = true
         isChecking = true
-        recordMatches(cached, scope: region)
         queryWarning = ""
         checkTask = Task {
             var warning: String?
@@ -546,18 +537,16 @@ final class AppModel: ObservableObject {
                     let batch = try await AppleLookup.fetchForScope(bundleIDs: bundles, scope: region, knownStoreIDs: knownStoreIDs)
                     if Task.isCancelled { break }
                     warning = batch.catalogWarning ?? warning
-                    var updated = records
-                    var matched: [AppRecord] = []
-                    for index in updated.indices where ids.contains(updated[index].id) && bundleIDs.contains(updated[index].effectiveBundleID) {
-                        let release = batch.releases[updated[index].effectiveBundleID]
-                        // Preserve a previous success on a failed lookup, clearly marked.
-                        if let release { updated[index].release = release }
-                        updated[index].error = release == nil ? (batch.errors[updated[index].effectiveBundleID] ?? StoreQueryPolicy.notFoundMessage(scope: region)) : nil
-                        updated[index].checkedAt = Date()
-                        matched.append(updated[index])
+                    applyLookup(ids: ids, bundles: bundleIDs, scope: region) { record in
+                        let key = record.effectiveBundleID
+                        if let release = batch.releases[key] {
+                            record.release = release
+                            record.error = nil
+                        } else {
+                            // Keep the previous release visible when lookup fails.
+                            record.error = batch.errors[key] ?? StoreQueryPolicy.notFoundMessage(scope: region)
+                        }
                     }
-                    records = updated
-                    recordMatches(matched, scope: region)
                     persist()
                     if batch.stopAfterBatch {
                         message = "美国商店请求受限，已停止查询并保留中国大陆结果。请稍后重试。"
@@ -566,15 +555,7 @@ final class AppModel: ObservableObject {
                 } catch is CancellationError { break }
                 catch {
                     if Task.isCancelled { break }
-                    var updated = records
-                    var matched: [AppRecord] = []
-                    for index in updated.indices where ids.contains(updated[index].id) && bundleIDs.contains(updated[index].effectiveBundleID) {
-                        updated[index].error = error.localizedDescription
-                        updated[index].checkedAt = Date()
-                        matched.append(updated[index])
-                    }
-                    records = updated
-                    recordMatches(matched, scope: region)
+                    applyLookup(ids: ids, bundles: bundleIDs, scope: region) { $0.error = error.localizedDescription }
                     // A rate-limit response should end the batch instead of hammering the service.
                     if case LookupError.http(429) = error {
                         message = "Apple 请求受限，已停止查询并保留结果。请稍后重试。"
@@ -583,6 +564,18 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    private func applyLookup(ids: Set<String>, bundles: Set<String>, scope: String, update: (inout AppRecord) -> Void) {
+        var updated = records
+        var matched: [AppRecord] = []
+        for index in updated.indices where ids.contains(updated[index].id) && bundles.contains(updated[index].effectiveBundleID) {
+            update(&updated[index])
+            updated[index].checkedAt = Date()
+            matched.append(updated[index])
+        }
+        records = updated
+        recordMatches(matched, scope: scope)
     }
 
     private func recordMatches(_ records: [AppRecord], scope: String) {
@@ -623,7 +616,6 @@ final class AppModel: ObservableObject {
     func cancelCheck() {
         checkTask?.cancel()
     }
-
 
     private func persist() {
         do {

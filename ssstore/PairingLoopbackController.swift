@@ -38,7 +38,7 @@ final class PairingLoopbackController {
 
     @ObservationIgnored private var configuration: NETunnelProviderManager?
     @ObservationIgnored private var statusObserver: NSObjectProtocol?
-    private(set) var status: NEVPNStatus = .disconnected
+    private var status: NEVPNStatus = .disconnected
 
     init() {
         statusObserver = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -75,7 +75,7 @@ final class PairingLoopbackController {
         do {
             let saved = try await existingConfiguration()
             let manager = saved ?? NETunnelProviderManager()
-            if saved == nil || manager.protocolConfiguration == nil {
+            if saved == nil {
                 let provider = NETunnelProviderProtocol()
                 provider.providerBundleIdentifier = identifier
                 provider.serverAddress = PairingLoopback.peerAddress
@@ -108,7 +108,8 @@ final class PairingLoopbackController {
         // leave built-in mode when we have no tunnel configuration to stop.
         if configuration == nil { await refreshStatus() }
         guard let connection = configuration?.connection else { return }
-        if [.connecting, .connected, .reasserting].contains(connection.status) { connection.stopVPNTunnel() }
+        readStatus()
+        if canStop { connection.stopVPNTunnel() }
         let deadline = ContinuousClock.now + .seconds(5)
         while connection.status != .invalid && connection.status != .disconnected {
             guard ContinuousClock.now < deadline else { throw ConnectionError.stopTimedOut }

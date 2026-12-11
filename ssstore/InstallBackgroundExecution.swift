@@ -19,8 +19,6 @@ final class InstallBackgroundExecution {
         return identifier == nil ? "none" : "waiting-for-grant"
     }
 
-    var isContinued: Bool { task != nil }
-
     /// Pairing can still run in the foreground when continued execution is
     /// unavailable. The caller exposes the limited short-task budget to the user.
     func beginPairing(id: UUID, name: String, onStop: @escaping () -> Void) async throws -> Bool {

@@ -72,7 +72,7 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
     }
 
     private func connectionRows() -> [NativeRow] {
-        let canChange = !working && !model.busy && !model.pairingController.isActive
+        let canChange = !working && model.canChangePairingConnection
         var rows = [NativeRow(title: "回环方式", detail: model.pairingConnection.title,
             action: canChange ? { [weak self] in self?.choosePairingConnection() } : nil)]
         if model.pairingConnection == .builtIn {
@@ -107,11 +107,8 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
     private func choosePairingConnection() {
         let modes = PairingConnection.allCases.map { ($0.rawValue, $0.title) }
         push(NativeChoices(model, title: "回环方式", items: modes) { [weak self] key in
-            guard let self, let mode = PairingConnection(rawValue: key), mode != model.pairingConnection else { return }
-            run {
-                try await self.model.selectPairingConnection(mode)
-                if mode == .builtIn { await self.model.pairingLoopback.refreshStatus() }
-            }
+            guard let self, let mode = PairingConnection(rawValue: key) else { return }
+            run { try await self.model.selectPairingConnection(mode) }
         })
     }
     private func clearCache() {
