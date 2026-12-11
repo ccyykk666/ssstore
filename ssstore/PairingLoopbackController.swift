@@ -1,6 +1,7 @@
 import Foundation
 import NetworkExtension
 import Observation
+import UpdateCore
 
 enum PairingConnection: String, CaseIterable {
     case thirdParty
