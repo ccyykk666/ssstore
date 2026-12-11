@@ -14,13 +14,11 @@ enum PairingLoopback {
             guard bytes.count >= 40, bytes[0] >> 4 == 4, bytes[9] == 6 else { return false }
             let headerLength = Int(bytes[0] & 0x0f) * 4
             let totalLength = (Int(bytes[2]) << 8) | Int(bytes[3])
-            guard headerLength >= 20, totalLength == bytes.count, totalLength >= headerLength + 20,
-                  (bytes[6] & 0x3f) == 0, bytes[7] == 0,
-                  bytes[12..<16].elementsEqual(localAddress), bytes[16..<20].elementsEqual(remoteAddress)
-            else { return false }
-            let sourcePort = (UInt16(bytes[headerLength]) << 8) | UInt16(bytes[headerLength + 1])
-            let destinationPort = (UInt16(bytes[headerLength + 2]) << 8) | UInt16(bytes[headerLength + 3])
-            return sourcePort == port || destinationPort == port
+            // Remote Pairing opens a second connection on a device-selected port.
+            // Both connections stay between the two addresses owned by this tunnel.
+            return headerLength >= 20 && totalLength == bytes.count && totalLength >= headerLength + 20
+                && (bytes[6] & 0x3f) == 0 && bytes[7] == 0
+                && bytes[12..<16].elementsEqual(localAddress) && bytes[16..<20].elementsEqual(remoteAddress)
         }
         guard matches else { return nil }
         // Exchanging the addresses preserves the IPv4 and TCP checksums.

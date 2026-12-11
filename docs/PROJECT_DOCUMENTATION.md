@@ -96,7 +96,7 @@ ssstore 是面向 iPhone 和 iPad 的应用清单、版本查询、商店下载�
 
 - 设备连接只保留 Remote Pairing。首次配对可使用系统提供的配对流程（受 iOS 版本支持情况影响），也可从文件导入配对记录。
 - 「设置 → 连接配置 → 回环方式」可以选「第三方回环」或「ssstore 内置回环」。第三方模式沿用已保存的地址和端口，初始值为 `10.7.0.1:49152`。内置模式选择「启动回环」后由 iOS 授权添加 VPN 配置，连接后可以刷新应用；现有 Remote Pairing 文件继续用于认证。切换到第三方模式会断开 ssstore 启动的 VPN。
-- 内置回环使用 `LoopbackTunnel.appex`。签名时须保留扩展，并让主 App 和扩展的描述文件都授权 `com.apple.developer.networking.networkextension` 的 `packet-tunnel-provider`。两者的签名设置引用 `ssstore/Loopback.entitlements`。使用外部签名工具时，分别为主 App 和扩展配置它们各自的 App ID 和描述文件。内置 VPN 仅接管 `10.7.0.1/32`，处理配对端口 `49152` 的 TCP 通信。
+- 内置回环使用 `LoopbackTunnel.appex`。签名时须保留扩展，并让主 App 和扩展的描述文件都授权 `com.apple.developer.networking.networkextension` 的 `packet-tunnel-provider`。两者的签名设置引用 `ssstore/Loopback.entitlements`。使用外部签名工具时，分别为主 App 和扩展配置它们各自的 App ID 和描述文件。内置 VPN 只接管虚拟对端 `10.7.0.1/32`，处理它与隧道接口之间的 TCP 连接。Remote Pairing 从 `49152` 建立控制连接，再连接系统返回的动态 TLS 端口。
 - 配对记录保存在本机 Application Support，使用文件保护并排除 iCloud 备份。请勿把个人配对文件提交到仓库或公开分享。
 - “数据”页面调用 `UpdateCore`/设备桥接中的有限读取操作。是否能读取某个服务取决于设备系统、配对状态、服务是否暴露及设备端权限；服务名被设备公布不代表任意操作都被授权。
 - 检查器不提供安装/卸载、写文件、删除文件、重启、恢复、定位模拟等设备状态修改入口。单文件导出上限为 32 MiB；超出时给出文件过大提示。设备上的浏览和读取范围由系统服务授权约束。
