@@ -39,8 +39,8 @@ settings:
     SWIFT_VERSION: "5.9"
     CLANG_ENABLE_MODULES: YES
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    MARKETING_VERSION: "0.27.0"
-    CURRENT_PROJECT_VERSION: "123"
+    MARKETING_VERSION: "0.28.0"
+    CURRENT_PROJECT_VERSION: "124"
   configs:
     Release:
       # Keep crash symbols in a separate dSYM instead of shipping the executable's
@@ -56,7 +56,7 @@ targets:
     platform: iOS
     sources:
       - path: ssstore
-        excludes: [Info.plist]
+        excludes: [Info.plist, Loopback.entitlements]
       - path: Shared
       - path: Vendor/Asspp/Asspp
         excludes:
@@ -96,9 +96,12 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_OBJC_BRIDGING_HEADER: ssstore/Bridge/ssstore-Bridging-Header.h
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: ssstore/Loopback.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - target: ShareExtension
+        embed: true
+      - target: LoopbackTunnel
         embed: true
       - package: UpdateCore
       - package: DeviceKit
@@ -152,6 +155,30 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - package: UpdateCore
+  LoopbackTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LoopbackTunnel
+        excludes: [Info.plist]
+      - path: Shared/PairingLoopback.swift
+    info:
+      path: LoopbackTunnel/Info.plist
+      properties:
+        CFBundleDisplayName: ssstore 回环
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.personal.ssstore.LoopbackTunnel
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: ssstore/Loopback.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
 schemes:
   ssstore:
     build:

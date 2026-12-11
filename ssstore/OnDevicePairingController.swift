@@ -248,7 +248,7 @@ final class OnDevicePairingController: NSObject, ObservableObject, NetServiceDel
             status = "保存配对文件失败：\(error.localizedDescription)。请重新配对。"
             record("配对记录保存失败：\(error.localizedDescription)")
         } else {
-            status = "配对文件已保存，可启用 Loon 回环读取应用。"
+            status = "配对文件已保存。可在连接配置中选择回环方式。"
             record("配对记录已保存")
         }
     }

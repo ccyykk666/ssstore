@@ -23,6 +23,9 @@ final class AppModel: ObservableObject {
     @Published var country: String { didSet { UserDefaults.standard.set(country, forKey: "country") } }
     @Published var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
     @Published var port: String { didSet { UserDefaults.standard.set(port, forKey: "port") } }
+    @Published private(set) var pairingConnection: PairingConnection {
+        didSet { UserDefaults.standard.set(pairingConnection.rawValue, forKey: "pairingConnection") }
+    }
     private var checkTask: Task<Void, Never>?
     private var revealTask: Task<Void, Never>?
     private var revealTaskID: UUID?
@@ -34,6 +37,7 @@ final class AppModel: ObservableObject {
     let pairingURL: URL
     private let inspectionReceiptsURL: URL
     let pairingController = OnDevicePairingController()
+    let pairingLoopback = PairingLoopbackController()
 
     init() {
         let prefs = UserDefaults.standard
@@ -42,7 +46,8 @@ final class AppModel: ObservableObject {
         country = initialCountry
         prefs.set(initialCountry, forKey: "country")
         prefs.set(true, forKey: "chinaUSFallbackMigration")
-        host = prefs.string(forKey: "host") ?? "10.7.0.1"
+        pairingConnection = prefs.string(forKey: "pairingConnection").flatMap(PairingConnection.init(rawValue:)) ?? .thirdParty
+        host = prefs.string(forKey: "host") ?? PairingLoopback.peerAddress
         // Migrate the removed classic transport without retaining its default port.
         let initialPort = prefs.string(forKey: "pairingMode") == "传统 Lockdown" ? "49152" : (prefs.string(forKey: "port") ?? "49152")
         port = initialPort
@@ -84,20 +89,46 @@ final class AppModel: ObservableObject {
         saveIgnoredApps()
     }
 
+    func selectPairingConnection(_ connection: PairingConnection) async throws {
+        guard !busy, !pairingController.isActive, connection != pairingConnection else { return }
+        busy = true
+        defer { busy = false }
+        if connection == .thirdParty { try await pairingLoopback.disconnect() }
+        pairingConnection = connection
+    }
+
+    func togglePairingLoopback() async throws {
+        guard pairingConnection == .builtIn, !busy, !pairingController.isActive else { return }
+        busy = true
+        defer { busy = false }
+        if pairingLoopback.canStop { try await pairingLoopback.disconnect() }
+        else if pairingLoopback.canStart { try await pairingLoopback.connect() }
+    }
+
+    private func pairingEndpoint() async throws -> (address: String, port: UInt16) {
+        if pairingConnection == .builtIn {
+            try await pairingLoopback.requireConnection()
+            return (PairingLoopback.peerAddress, PairingLoopback.port)
+        }
+        guard let number = UInt16(port), number > 0 else {
+            throw NSError(domain: "ssstore.Pairing", code: 1, userInfo: [NSLocalizedDescriptionKey: "端口应在 1 到 65535 之间。"])
+        }
+        return (host.trimmingCharacters(in: .whitespacesAndNewlines), number)
+    }
+
     @discardableResult
     func scan() async -> Bool {
         guard !busy else { return false }
         guard hasPairing else { message = "请先创建或导入 Remote Pairing 配对文件。"; return false }
-        guard let number = UInt16(port), number > 0 else { message = "端口应在 1 到 65535 之间。"; return false }
         busy = true
         activity = "正在读取应用…"
         defer { busy = false; activity = "" }
         let path = pairingURL.path
-        let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let iconsPath = iconsDirectory.path
         let ignoredBundleIDs = Array(ignoredApps.bundleIDs)
         scanWarning = ""
         do {
+            let (address, number) = try await pairingEndpoint()
             let data: Data = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
@@ -148,15 +179,12 @@ final class AppModel: ObservableObject {
                  source: String? = nil, localConfigurationTraits: UITraitCollection? = nil) async throws -> (InspectionResult, URL) {
         func failure(_ text: String) -> NSError { NSError(domain: "ssstore.Inspection", code: 1, userInfo: [NSLocalizedDescriptionKey: text]) }
         let traits = operation == .configuration ? localConfigurationTraits : nil
-        let number = UInt16(port) ?? 0
         guard !busy else { throw failure("请等待当前操作完成。") }
         guard traits != nil || hasPairing else { throw failure("请先创建或导入配对文件。") }
-        guard traits != nil || number > 0 else { throw failure("端口应在 1 到 65535 之间。") }
         guard !operation.requiresApp || !bundleID.isEmpty else { throw failure("请先选择应用。") }
         busy = true; activity = "正在读取：\(operation.title)…"
         defer { busy = false; activity = "" }
         let pairingPath = pairingURL.path
-        let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ssstore-inspection", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
         let key = operation.rawValue + "|" + bundleID + (traits == nil ? "" : "|local")
@@ -165,6 +193,7 @@ final class AppModel: ObservableObject {
             if let traits {
                 result = InspectionResult(value: localDisplayConfiguration(traits))
             } else {
+                let (address, number) = try await pairingEndpoint()
                 let data: Data = try await withCheckedThrowingContinuation { continuation in
                     DispatchQueue.global(qos: .userInitiated).async {
                         do {
@@ -249,7 +278,6 @@ final class AppModel: ObservableObject {
         }
         guard !busy else { throw failure("请等待当前操作完成。") }
         guard hasPairing else { throw failure("请先在设置中完成配对。") }
-        guard let number = UInt16(port), number > 0 else { throw failure("端口应在 1 到 65535 之间。") }
         let url = package.targetLocation
         let bundleID = package.package.software.bundleID
         let name = package.package.software.name
@@ -269,7 +297,7 @@ final class AppModel: ObservableObject {
             resumeInstallRefreshes()
         }
         let pairingPath = pairingURL.path
-        let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (address, number) = try await pairingEndpoint()
         let continued = try await execution.beginPairing(id: UUID(), name: name) { [weak self] in
             cancellation.cancel()
             self?.installationBackgroundNotice = "后台任务已停止，正在结束当前操作…"
@@ -334,11 +362,10 @@ final class AppModel: ObservableObject {
     }
 
     private func readInstalledApp(_ bundleID: String, matching refresh: InstallRefresh) async -> Bool {
-        guard let number = UInt16(port), number > 0 else { return false }
         let path = pairingURL.path
-        let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let iconsPath = iconsDirectory.path
         do {
+            let (address, number) = try await pairingEndpoint()
             let data: Data = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     continuation.resume(with: Result {

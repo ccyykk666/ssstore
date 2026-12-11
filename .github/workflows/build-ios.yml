@@ -5,11 +5,13 @@ on:
     paths:
       - 'ssstore/**'
       - 'ShareExtension/**'
+      - 'LoopbackTunnel/**'
       - 'Shared/**'
       - 'Packages/**'
       - 'Vendor/**'
       - 'project.yml'
       - 'scripts/build-ipa.sh'
+      - 'scripts/check-swift-syntax.py'
       - 'scripts/prepare-applepackage.sh'
       - 'scripts/applepackage-authentication.patch'
       - 'scripts/applepackage-authentication-route.swift'
@@ -78,6 +80,10 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Check App Swift syntax
         run: python3 scripts/check-swift-syntax.py
+      - name: Check pairing loopback packet handling
+        run: |
+          swiftc -parse-as-library Shared/PairingLoopback.swift scripts/tests/PairingLoopbackChecks.swift -o "$RUNNER_TEMP/loopback-checks"
+          "$RUNNER_TEMP/loopback-checks"
       - name: Install XcodeGen
         run: brew install xcodegen
       - uses: actions/cache@v4
@@ -188,6 +194,7 @@ jobs:
           path: |
             build/DerivedData/Build/Products/Release-iphoneos/ssstore.app.dSYM
             build/DerivedData/Build/Products/Release-iphoneos/ShareExtension.appex.dSYM
+            build/DerivedData/Build/Products/Release-iphoneos/LoopbackTunnel.appex.dSYM
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4

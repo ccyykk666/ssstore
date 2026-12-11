@@ -68,7 +68,7 @@ static BOOL Check(IdeviceFfiError *failure, NSString *stage, NSError **error) {
     return NO;
 }
 
-// Probe the same destination used by the protocol, so a disabled Loon tunnel
+// Probe the same destination used by the protocol, so a disconnected tunnel
 // is reported before attempting cryptographic pairing.
 static BOOL Probe(struct sockaddr_in *address, NSError **error) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -88,7 +88,7 @@ static BOOL Probe(struct sockaddr_in *address, NSError **error) {
         } else { result = -1; }
     }
     close(fd);
-    if (result != 0) SetError(error, @"无法连接目标端口。请检查 Loon 回环、本地网络权限及地址和端口。");
+    if (result != 0) SetError(error, @"无法连接目标端口。请检查所选回环、本地网络权限及地址和端口。");
     return result == 0;
 }
 

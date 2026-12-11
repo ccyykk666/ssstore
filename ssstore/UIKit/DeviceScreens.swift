@@ -26,6 +26,12 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
     private var cacheStatus = ""
     init(_ model: AppModel) { super.init(model, title: "设置") }
     required init?(coder: NSCoder) { fatalError() }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if model.pairingConnection == .builtIn {
+            Task { [weak self] in await self?.model.pairingLoopback.refreshStatus() }
+        }
+    }
     override func rows() -> [NativeSection] {
         var sections = [
             NativeSection(rows: [NativeRow(title: "商店地区", detail: StoreRegionNames.name(model.country), action: { [weak self] in
@@ -37,19 +43,7 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
                     self?.model.country = $0; self?.reload()
                 })
             })]),
-            NativeSection(title: "连接配置", rows: [
-                NativeRow(title: "IP 地址", detail: model.host, action: { [weak self] in
-                    guard let self else { return }
-                    edit("IP 地址", value: model.host) { [weak self] in self?.model.host = $0; self?.reload() }
-                }),
-                NativeRow(title: "端口", detail: model.port, action: { [weak self] in
-                    guard let self else { return }
-                    edit("端口", value: model.port) { [weak self] in self?.model.port = $0; self?.reload() }
-                }),
-                NativeRow(title: "配对", detail: model.hasPairing ? "已配对" : "未配对", action: { [weak self] in
-                    guard let self else { return }; push(NativePairing(model))
-                }),
-            ]),
+            NativeSection(title: "连接配置", rows: connectionRows()),
             NativeSection(title: "兼容安装", rows: [
                 NativeRow(title: "清单服务", detail: InstallerManifestService.displayAddress, action: { [weak self] in
                     guard let self else { return }; push(NativeManifestService(model))
@@ -75,6 +69,50 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
         if !model.ignoredApps.visibleBundleIDs.isEmpty { sections.append(NativeSection(rows: [link("已忽略应用") { [weak self] in guard let self else { return }; push(NativeIgnored(model)) }])) }
         sections.append(NativeSection(title: "关于", rows: [link("日志") { [weak self] in guard let self else { return }; push(NativeLogs(model)) }, link("开源许可") { [weak self] in guard let self else { return }; let text = ["AssppLicense", "AssppWebLicense", "IDeviceLicense"].compactMap { Bundle.main.url(forResource: $0, withExtension: "txt") }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n\n"); push(NativeText(model, title: "开源许可", text: text)) }, NativeRow(title: "ssstore", detail: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")]))
         return sections
+    }
+
+    private func connectionRows() -> [NativeRow] {
+        let canChange = !working && !model.busy && !model.pairingController.isActive
+        var rows = [NativeRow(title: "回环方式", detail: model.pairingConnection.title,
+            action: canChange ? { [weak self] in self?.choosePairingConnection() } : nil)]
+        if model.pairingConnection == .builtIn {
+            let loopback = model.pairingLoopback
+            rows.append(NativeRow(title: "状态", detail: loopback.statusText))
+            if loopback.canStart || loopback.canStop {
+                rows.append(NativeRow(title: loopback.canStop ? "断开回环" : "启动回环", color: .systemBlue,
+                    action: canChange ? { [weak self] in
+                        guard let self else { return }
+                        run { try await self.model.togglePairingLoopback() }
+                    } : nil))
+            }
+            rows.append(NativeRow(title: "配对地址", detail: "\(PairingLoopback.peerAddress):\(PairingLoopback.port)"))
+        } else {
+            rows += [
+                NativeRow(title: "IP 地址", detail: model.host, action: { [weak self] in
+                    guard let self else { return }
+                    edit("IP 地址", value: model.host) { [weak self] in self?.model.host = $0; self?.reload() }
+                }),
+                NativeRow(title: "端口", detail: model.port, action: { [weak self] in
+                    guard let self else { return }
+                    edit("端口", value: model.port) { [weak self] in self?.model.port = $0; self?.reload() }
+                }),
+            ]
+        }
+        rows.append(NativeRow(title: "配对", detail: model.hasPairing ? "已配对" : "未配对", action: { [weak self] in
+            guard let self else { return }; push(NativePairing(model))
+        }))
+        return rows
+    }
+
+    private func choosePairingConnection() {
+        let modes = PairingConnection.allCases.map { ($0.rawValue, $0.title) }
+        push(NativeChoices(model, title: "回环方式", items: modes) { [weak self] key in
+            guard let self, let mode = PairingConnection(rawValue: key), mode != model.pairingConnection else { return }
+            run {
+                try await self.model.selectPairingConnection(mode)
+                if mode == .builtIn { await self.model.pairingLoopback.refreshStatus() }
+            }
+        })
     }
     private func clearCache() {
         guard !working, !model.busy else { return }

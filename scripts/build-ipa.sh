@@ -35,6 +35,10 @@ if [[ ! -d "$app" ]]; then
   echo "未找到编译产物：$app" >&2
   exit 1
 fi
+if [[ ! -f "$app/PlugIns/LoopbackTunnel.appex/Info.plist" ]]; then
+  echo "编译产物缺少内置回环扩展。" >&2
+  exit 1
+fi
 # Each build gets its own staging folder; no existing output folders are removed.
 mkdir -p dist
 stage=$(mktemp -d "$PWD/build/ipa.XXXXXX")
