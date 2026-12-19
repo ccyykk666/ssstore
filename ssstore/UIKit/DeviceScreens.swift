@@ -79,10 +79,11 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
             let loopback = model.pairingLoopback
             rows.append(NativeRow(title: "状态", detail: loopback.statusText))
             if loopback.canStart || loopback.canStop {
-                rows.append(NativeRow(title: loopback.canStop ? "断开回环" : "启动回环", color: .systemBlue,
+                let enable = loopback.canStart
+                rows.append(NativeRow(title: enable ? "启动回环" : "断开回环", color: .systemBlue,
                     action: canChange ? { [weak self] in
                         guard let self else { return }
-                        run { try await self.model.togglePairingLoopback() }
+                        run { try await self.model.setPairingLoopbackEnabled(enable) }
                     } : nil))
             }
             rows.append(NativeRow(title: "配对地址", detail: "\(PairingLoopback.peerAddress):\(PairingLoopback.port)"))

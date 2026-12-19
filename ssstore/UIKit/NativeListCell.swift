@@ -28,12 +28,14 @@ final class NativeIconState {
         guard image == nil, !loading else { return image }
         let token = generation
         loading = true
+        var configuring = true
         let cancellation = load(request) { [weak self] image in
             guard let self, self.generation == token else { return }
             self.loading = false; self.cancel = nil; self.image = image
-            if let image { onChange(image) }
+            if !configuring, let image { onChange(image) }
         }
         // The loader can finish synchronously from a memory cache.
+        configuring = false
         if loading { cancel = cancellation }
         return image
     }

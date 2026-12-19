@@ -103,11 +103,11 @@ final class AppModel: ObservableObject {
         pairingConnection = connection
     }
 
-    func togglePairingLoopback() async throws {
+    func setPairingLoopbackEnabled(_ enabled: Bool) async throws {
         guard pairingConnection == .builtIn, canChangePairingConnection else { return }
         busy = true
         defer { busy = false }
-        if pairingLoopback.canStop { try await pairingLoopback.disconnect() }
+        if !enabled { try await pairingLoopback.disconnect() }
         else if pairingLoopback.canStart { try await pairingLoopback.connect() }
     }
 

@@ -16,10 +16,19 @@ enum NativeIconLoading {
             ? .provider(LocalFileImageDataProvider(fileURL: request.url)) : .network(ImageResource(downloadURL: request.url))
         let task = KingfisherManager.shared.retrieveImage(with: source, options: [
             .processor(DownsamplingImageProcessor(size: CGSize(width: request.size, height: request.size))),
-            .scaleFactor(request.scale), .backgroundDecode,
+            .scaleFactor(request.scale), .backgroundDecode, .callbackQueue(.mainCurrentOrAsync),
         ]) { result in
-            DispatchQueue.main.async {
-                if case let .success(value) = result { completion(value.image) } else { completion(nil) }
+            // Keep synchronous memory hits in the same cell configuration pass.
+            MainActor.assumeIsolated {
+                guard case let .success(value) = result else { completion(nil); return }
+                let image = value.image
+                guard let pixels = image.cgImage, image.size.width != request.size else {
+                    completion(image)
+                    return
+                }
+                // Downsampling can leave small source icons below the reserved size.
+                completion(UIImage(cgImage: pixels, scale: CGFloat(pixels.width) / request.size,
+                                   orientation: image.imageOrientation))
             }
         }
         return { task?.cancel() }

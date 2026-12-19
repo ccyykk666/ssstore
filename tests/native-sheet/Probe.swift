@@ -219,7 +219,8 @@ final class ProbeScene: UIResponder, UIWindowSceneDelegate {
         _ = state.update(first, load: loader) { _ in delivered += 1 }
         state.reset(); completions[2](UIImage())
         guard require(state.image == nil && delivered == 1 && cancellations == 2, "Cancelled icon updated a reused cell") else { return false }
-        _ = state.update(first, load: { _, done in done(loaded); return { cancellations += 1 } }) { _ in delivered += 1 }
+        let immediate = state.update(first, load: { _, done in done(loaded); return { cancellations += 1 } }) { _ in delivered += 1 }
+        guard require(immediate === loaded && delivered == 1, "Cache hit must render inline without a second cell update") else { return false }
         state.reset()
         guard require(cancellations == 2, "Synchronously completed cache result retained cancellation") else { return false }
         _ = state.update(first, load: loader) { _ in }
