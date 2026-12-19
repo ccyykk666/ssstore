@@ -46,7 +46,6 @@ struct NativeRow {
     var deleteTitle = "删除"
     var badge: String? = nil
     var metrics: [Int]? = nil
-    var accessoryAction: UIAction?
     var metricActions: [Int: () -> Void] = [:]
     var compact = false
     var isDescription = false
@@ -62,7 +61,6 @@ struct NativeRow {
     func hasSameContent(as other: NativeRow) -> Bool {
         title == other.title && detail == other.detail && icon == other.icon && color == other.color &&
         badge == other.badge && metrics == other.metrics && compact == other.compact &&
-        accessoryAction?.title == other.accessoryAction?.title && accessoryAction?.attributes == other.accessoryAction?.attributes &&
         isDescription == other.isDescription && productHeader == other.productHeader &&
         isDownload == other.isDownload && progress == other.progress && skeleton == other.skeleton &&
         (action == nil) == (other.action == nil) && (delete == nil) == (other.delete == nil) && deleteTitle == other.deleteTitle
@@ -444,18 +442,8 @@ class NativePage: UITableViewController, NativeSheetContent {
         }
         if row.icon != nil { config.image = image ?? UIImage(systemName: "app") }
         cell.contentConfiguration = config
-        cell.accessoryType = row.action != nil && row.accessoryAction == nil ? .disclosureIndicator : .none
-        if let action = row.accessoryAction {
-            let button = UIButton(type: .system)
-            button.addAction(action, for: .touchUpInside)
-            var configuration = UIButton.Configuration.filled()
-            configuration.title = action.title; configuration.cornerStyle = .capsule
-            configuration.baseBackgroundColor = .systemBlue
-            configuration.baseForegroundColor = .white
-            button.configuration = configuration
-            button.isEnabled = !action.attributes.contains(.disabled)
-            button.sizeToFit(); cell.accessoryView = button
-        } else if let badge = row.badge {
+        cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
+        if let badge = row.badge {
             let label = (cell.accessoryView as? UILabel) ?? UILabel(); label.text = badge; label.textColor = badge == "新版本" ? .systemGreen : .secondaryLabel
             label.font = .preferredFont(forTextStyle: row.isDownload ? .subheadline : .caption1); label.adjustsFontForContentSizeCategory = true
             label.sizeToFit(); cell.accessoryView = label

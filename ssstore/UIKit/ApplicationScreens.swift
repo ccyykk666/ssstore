@@ -149,17 +149,37 @@ final class NativeAppDetail: NativePage {
     required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
         guard let record = model.records.first(where: { $0.id == id }) else { return [] }
-        let openStore: () -> Void = { [weak self] in self?.openStore(for: record) }
-        var fields = [NativeRow(title: record.installed.name, icon: model.localIconURL(for: record.installed),
-                                action: openStore, accessoryAction: UIAction(title: "商店页") { _ in openStore() }),
-                      NativeRow(title: "本机版本", detail: record.displayedVersion(country: model.country) ?? "未知")]
-        if let original = record.installed.version, original != record.displayedVersion(country: model.country) { fields.append(NativeRow(title: "原始版本", detail: original)) }
-        fields += [NativeRow(title: "构建号", detail: record.installed.build ?? "未提供"), NativeRow(title: "构建 SDK", detail: record.installed.buildSDKDescription ?? "未提供"), NativeRow(title: "Bundle ID", detail: record.id)]
+        let app = record.installed
+        let version = record.displayedVersion(country: model.country)
+        var fields = [NativeRow(title: app.name, icon: model.localIconURL(for: app), badge: version ?? "未知")]
+        if let original = app.version, original != version {
+            fields.append(NativeRow(title: "原始版本", detail: original))
+        }
+        fields += [
+            NativeRow(title: "构建号", detail: app.build ?? "未提供"),
+            NativeRow(title: "构建 SDK", detail: app.buildSDKDescription ?? "未提供"),
+            NativeRow(title: "Bundle ID", detail: record.id),
+            link("应用数据") { [weak self] in
+                guard let self else { return }
+                push(NativeData(model, bundle: id))
+            },
+        ]
+
         var store: [NativeRow] = []
-        if let release = record.release { store += [NativeRow(title: "最新版本", detail: release.version), NativeRow(title: "更新时间", detail: release.releasedAt ?? "未提供"), NativeRow(title: "最低系统版本", detail: release.minimumOS ?? "未提供")] }
-        var result = [NativeSection(rows: fields)]
-        if !store.isEmpty { result.append(NativeSection(title: "商店", rows: store)) }
-        result += [NativeSection(rows: [link("应用数据") { [weak self] in guard let self else { return }; push(NativeData(model, bundle: id)) }]), NativeSection(title: "更新说明", rows: [NativeRow(title: record.release?.notes ?? "暂无更新说明")])]
+        if let release = record.release {
+            store += [
+                NativeRow(title: "最新版本", detail: release.version),
+                NativeRow(title: "更新时间", detail: release.releasedAt ?? "未提供"),
+                NativeRow(title: "最低系统版本", detail: release.minimumOS ?? "未提供"),
+            ]
+        }
+        store.append(link("商店页") { [weak self] in self?.openStore(for: record) })
+
+        var result = [
+            NativeSection(rows: fields),
+            NativeSection(title: "商店", rows: store),
+            NativeSection(title: "更新说明", rows: [NativeRow(title: record.release?.notes ?? "暂无更新说明")]),
+        ]
         if let error = record.error { result.append(NativeSection(rows: [NativeRow(title: error, color: .systemOrange)])) }
         return result
     }
