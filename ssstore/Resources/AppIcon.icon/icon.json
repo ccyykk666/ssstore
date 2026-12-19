@@ -32,8 +32,8 @@
       "name": "Light",
       "layers": [
         {
-          "name": "OrbitFront",
-          "image-name": "OrbitFront.svg",
+          "name": "Orbit",
+          "image-name": "Orbit.svg",
           "fill-specializations": [
             {
               "value": {
@@ -202,54 +202,6 @@
       "translucency": {
         "enabled": true,
         "value": 0.18
-      }
-    },
-    {
-      "name": "Far orbit",
-      "layers": [
-        {
-          "name": "OrbitBack",
-          "image-name": "OrbitBack.svg",
-          "fill-specializations": [
-            {
-              "value": {
-                "linear-gradient": [
-                  "srgb:0.95686,0.90980,1.00000,1.00000",
-                  "srgb:0.79608,0.70196,1.00000,1.00000"
-                ]
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "linear-gradient": [
-                  "srgb:0.73333,0.53333,1.00000,1.00000",
-                  "srgb:0.50196,0.29020,0.90588,1.00000"
-                ]
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "linear-gradient": [
-                  "gray:0.84706,1.00000",
-                  "gray:0.58039,1.00000"
-                ]
-              }
-            }
-          ]
-        }
-      ],
-      "lighting": "individual",
-      "specular": true,
-      "blur-material": null,
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.16
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.25
       }
     }
   ],
