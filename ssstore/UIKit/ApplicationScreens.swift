@@ -152,7 +152,7 @@ final class NativeAppDetail: NativePage {
         let app = record.installed
         let version = record.displayedVersion(country: model.country)
         var fields = [
-            NativeRow(title: app.name, icon: model.localIconURL(for: app), badge: versionBadge(for: record)),
+            NativeRow(title: app.name, icon: model.localIconURL(for: app)),
             NativeRow(title: "本机版本", detail: version ?? "未知"),
         ]
         if let original = app.version, original != version {
@@ -185,21 +185,6 @@ final class NativeAppDetail: NativePage {
         ]
         if let error = record.error { result.append(NativeSection(rows: [NativeRow(title: error, color: .systemOrange)])) }
         return result
-    }
-
-    private func versionBadge(for record: AppRecord) -> String {
-        if record.installed.isSystem { return "系统应用" }
-        if record.error != nil { return "查询失败" }
-        let status = record.status(country: model.country)
-        guard status == .different, let release = record.release else {
-            return status == .update ? "新版本" : status.rawValue
-        }
-        // Different store identifiers alone do not establish which version is newer.
-        switch VersionOrder.status(installed: record.installed.version, latest: release.version) {
-        case .update: return "新版本"
-        case .ahead: return "本机较新"
-        default: return "待核对"
-        }
     }
 
     private func openStore(for record: AppRecord) {
