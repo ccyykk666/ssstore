@@ -39,6 +39,10 @@ if [[ ! -f "$app/PlugIns/LoopbackTunnel.appex/Info.plist" ]]; then
   echo "编译产物缺少内置回环扩展。" >&2
   exit 1
 fi
+if [[ ! -s "$app/Assets.car" || "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$app/Info.plist")" != "AppIcon" ]]; then
+  echo "编译产物缺少主图标 AppIcon。" >&2
+  exit 1
+fi
 # Each build gets its own staging folder; no existing output folders are removed.
 mkdir -p dist
 stage=$(mktemp -d "$PWD/build/ipa.XXXXXX")

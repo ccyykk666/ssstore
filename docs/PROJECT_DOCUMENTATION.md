@@ -36,7 +36,7 @@ iOS 26 及以上的用户发起下载通过 `DownloadBackgroundExecution` 接入
 
 图标与图片预览使用原生 `UIImageView` 和 `UIScrollView`，复用按内容测量的弹窗容器，导航栏、安全区和边距均按实际布局计算。图片默认按可用宽高等比完整显示，空间受限时缩小，支持双指缩放、分享、“完成”按钮及默认缩放下的下滑关闭。图片不再嵌入带内部工具栏的 Quick Look，避免默认高度裁切图标及内部布局循环；其他文件保留系统 Quick Look 预览。
 
-应用图标使用 `ssstore/Resources/Assets.xcassets/AppIcon.appiconset`，包含用户提供的浅色与深色图案。两张图保留中央主体，将原有圆角外围的黑色区域替换为延展背景，导出为不带透明通道的 1024×1024 满版方形 PNG，圆角由 iOS 遮罩处理，避免出现黑边。默认图标兼容 iOS 17，iOS 18 及以上支持按桌面图标外观使用深色资源。
+应用图标使用 `ssstore/Resources/AppIcon.icon`，在 Icon Composer 中编辑。星环后段、猫咪、眼睛及前景星环和星星分组绘制。浅色、深色和着色分别配置填充，透明外观由系统生成。Xcode 编译时为旧系统生成扁平图标。
 
 ssstore 是面向 iPhone 和 iPad 的应用清单、版本查询、商店下载管理和配对设备数据查看工具。最低部署版本为 iOS 17。当前导航与列表由 UIKit 实现，首页统计通过 UIHostingConfiguration 使用 SwiftUI 原生数字过渡，业务逻辑复用 `AppModel`、`UpdateCore`、Asspp 和设备桥接。
 
