@@ -97,12 +97,12 @@ final class AppModel: ObservableObject {
     var canChangePairingConnection: Bool { !busy && !pairingController.isActive }
 
     private func scheduleLoopbackStop() {
-        guard startedLoopback, library.autoDisconnect else { return }
+        guard startedLoopback, library.autoConnect, library.autoDisconnect else { return }
         automaticStop?.cancel()
         automaticStop = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
             guard let self, !busy, !pairingController.isActive, startedLoopback,
-                  library.autoDisconnect, pairingConnection == .builtIn else { return }
+                  library.autoConnect, library.autoDisconnect, pairingConnection == .builtIn else { return }
             do { try await setPairingLoopbackEnabled(false) }
             catch { message = error.localizedDescription }
         }
@@ -159,6 +159,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func checkPairing() async throws {
+        guard canChangePairingConnection else { throw CocoaError(.userCancelled) }
+        busy = true
+        defer { busy = false }
+        let path = pairingURL.path
+        _ = try PairingRecord.kind(of: Data(contentsOf: pairingURL))
+        let (address, number) = try await pairingEndpoint()
+        let folder = iconsDirectory.path
+        let identifier = Bundle.main.bundleIdentifier
+        _ = try await runDeviceOperation {
+            try DeviceScanner.scan(pairingPath: path, host: address, port: number, bundleID: identifier,
+                iconsDirectory: folder, ignoredBundleIDs: [], inventory: { _ in }, progress: { _ in }, warning: { _ in })
+        }
+    }
+
     @discardableResult
     func scan() async -> Bool {
         guard !busy else { return false }
@@ -168,6 +183,7 @@ final class AppModel: ObservableObject {
         defer { busy = false; activity = "" }
         let path = pairingURL.path
         let iconsPath = iconsDirectory.path
+        let previousRecords = records
         let baseline = scannedAt == nil ? nil : records.map(\.installed)
         let ignoredBundleIDs = Array(ignoredApps.bundleIDs)
         scanWarning = ""
@@ -196,7 +212,7 @@ final class AppModel: ObservableObject {
             let apps = try InventoryParser.parse(data)
             merge(apps, origin: "本机读取", complete: true)
             if let baseline { library.record(InstallationChange.compare(baseline, records.map(\.installed))) }
-        } catch { message = error.localizedDescription; return false }
+        } catch { records = previousRecords; message = error.localizedDescription; return false }
         return true
     }
 
@@ -211,9 +227,13 @@ final class AppModel: ObservableObject {
         guard await scan() else { return }
         // System apps are read with the inventory and have no store lookup.
         recordMatches(records.filter { $0.installed.isSystem }, scope: country)
+        let start = Date()
         checkUpdates()
         await checkTask?.value
-        library.refreshFavorites()
+        library.refreshFavorites(known: records.compactMap {
+            guard $0.error == nil, let checked = $0.checkedAt, checked >= start else { return nil }
+            return $0.release
+        })
     }
 
     func inspect(_ operation: InspectionOperation, bundleID: String = "", path: String = "/",
@@ -310,14 +330,23 @@ final class AppModel: ObservableObject {
 
     func installPackage(_ package: PackageManifest,
                         progress: @escaping @MainActor (String, Double) -> Void) async throws {
+        let app = package.package.software
+        try await installFile(package.targetLocation, bundleID: app.bundleID, name: app.name,
+                              refresh: InstallRefresh(package: package), progress: progress)
+    }
+
+    func installImported(_ file: IPAFile, progress: @escaping @MainActor (String, Double) -> Void) async throws {
+        let refresh = InstallRefresh(version: file.version, build: file.build == "—" ? nil : file.build)
+        try await installFile(file.url, bundleID: file.bundle, name: file.name, refresh: refresh, progress: progress)
+    }
+
+    private func installFile(_ url: URL, bundleID: String, name: String, refresh: InstallRefresh,
+                             progress: @escaping @MainActor (String, Double) -> Void) async throws {
         func failure(_ text: String) -> NSError {
             NSError(domain: "ssstore.Installation", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
         }
         guard !busy else { throw failure("请等待当前操作完成。") }
         guard hasPairing else { throw failure("请先在设置中完成配对。") }
-        let url = package.targetLocation
-        let bundleID = package.package.software.bundleID
-        let name = package.package.software.name
         busy = true
         activity = "正在连接设备…"
         installationBackgroundNotice = nil
@@ -356,7 +385,6 @@ final class AppModel: ObservableObject {
             }
         } onCancel: { cancellation.cancel() }
         succeeded = true
-        let refresh = InstallRefresh(package: package)
         if await readInstalledApp(bundleID, matching: refresh) {
             pendingInstallRefreshes.removeValue(forKey: bundleID)
         } else {
@@ -649,14 +677,18 @@ final class AppModel: ObservableObject {
         checkTask?.cancel()
     }
 
-    private func persist() {
+    func updateWidget() {
         if let url = WidgetCounts.location {
-            let count = records.filter { !$0.installed.isSystem && ApplicationMatch(record: $0, scope: country).outcome == .update }.count
+            let count = records.filter { !$0.installed.isSystem && !library.isSkipped($0) && ApplicationMatch(record: $0, scope: country).outcome == .update }.count
             if (try? String(contentsOf: url, encoding: .utf8)) != String(count) {
                 try? String(count).write(to: url, atomically: true, encoding: .utf8)
                 WidgetCenter.shared.reloadTimelines(ofKind: "StoreOverview")
             }
         }
+    }
+
+    private func persist() {
+        updateWidget()
         do {
             let saved = SavedInventory(records: records, scannedAt: scannedAt, origin: inventoryOrigin)
             try JSONEncoder().encode(saved).write(to: storage, options: [.atomic, .completeFileProtection])
@@ -678,6 +710,11 @@ private struct InstallRefresh {
     var externalVersionID: String?
     var storeID: String?
     let expiration = Date().addingTimeInterval(300)
+
+    init(version: String, build: String?) {
+        self.version = version
+        self.build = build
+    }
 
     init(package: PackageManifest, build: String? = nil) {
         let app = package.package.software

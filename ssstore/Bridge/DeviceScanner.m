@@ -243,7 +243,7 @@ static BOOL Probe(struct sockaddr_in *address, NSError **error) {
                 } else { failed++; }
                 if (png) idevice_data_free(png, length);
                 attempted++;
-                progress([NSString stringWithFormat:@"本地图标 %lu/%lu · 缓存 %lu · 未取得 %lu", (unsigned long)attempted,
+                progress([NSString stringWithFormat:@"本地图标 %lu/%lu　缓存 %lu　未取得 %lu", (unsigned long)attempted,
                           (unsigned long)missing.count, (unsigned long)cached, (unsigned long)failed]);
                 // A dead connection should not cause a timeout for every app.
                 if (disconnected) break;

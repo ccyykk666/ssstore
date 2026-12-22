@@ -159,6 +159,7 @@ final class PackageDetails: NativePage {
     var others: [IPAFile] = []
     private var comparison: IPAFile?
     private var verified = false
+    private var progress = ""
     override func rows() -> [NativeSection] {
         guard let file else { return [] }
         func field(_ name: String, _ key: KeyPath<IPAFile, String>) -> NativeRow {
@@ -192,13 +193,33 @@ final class PackageDetails: NativePage {
         list("权限声明", \.permissions)
         list("URL Scheme", \.schemes)
         list("扩展", \.extensions)
+        if file.url.deletingLastPathComponent().standardizedFileURL.path == IPAFile.directory.standardizedFileURL.path {
+            sections.append(NativeSection(rows: [
+                NativeRow(title: progress.isEmpty ? "配对安装" : progress, color: .systemBlue,
+                    action: working ? nil : { [weak self] in
+                        guard let self else { return }
+                        run { [self] in
+                            defer { self.progress = "" }
+                            self.progress = "正在校验…"
+                            self.reload()
+                            try await Task.detached { try IPAFile.verify(file.url) }.value
+                            self.verified = true
+                            try await self.model.installImported(file) { [weak self] stage, percent in
+                                self?.progress = "\(stage)　\(Int(percent * 100))%"
+                                self?.scheduleReload()
+                            }
+                            self.alert("安装完成")
+                        }
+                    })
+            ]))
+        }
         sections.append(NativeSection(rows: [
-            link(working ? "正在校验…" : (verified ? "校验通过" : "校验完整性")) { [weak self] in
+            link(working && progress.isEmpty ? "正在校验…" : (verified ? "校验通过" : "校验完整性")) { [weak self] in
                 guard let self else { return }
                 run { [self] in
-                    verified = false
+                    self.verified = false
                     try await Task.detached { try IPAFile.verify(file.url) }.value
-                    verified = true
+                    self.verified = true
                 }
             },
             link("查看安装包内容") { [weak self] in guard let self else { return }; push(NativeArchiveFiles(model, file: file.url)) },

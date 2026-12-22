@@ -16,6 +16,19 @@ struct StoreFavorite: Codable, Identifiable {
 
 @MainActor @Observable
 final class AppLibrary {
+    var batchIDs = Set<UUID>()
+    private var skipped = UserDefaults.standard.dictionary(forKey: "skippedReleases") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(skipped, forKey: "skippedReleases") }
+    }
+    func isSkipped(_ record: AppRecord) -> Bool {
+        guard let release = record.release, let version = release.externalVersionID else { return false }
+        return skipped[record.id] == release.country + "/" + version
+    }
+    func toggleSkip(_ record: AppRecord) {
+        guard let release = record.release, let version = release.externalVersionID else { return }
+        skipped[record.id] = isSkipped(record) ? nil : release.country + "/" + version
+    }
+
     var autoConnect = UserDefaults.standard.bool(forKey: "automaticLoopback") {
         didSet { UserDefaults.standard.set(autoConnect, forKey: "automaticLoopback") }
     }
@@ -48,26 +61,39 @@ final class AppLibrary {
         changes = Array((events + changes).prefix(500))
     }
 
-    func refreshFavorites() {
+    func refreshFavorites(known: [StoreRelease] = []) {
         guard !checking, !favorites.isEmpty else { return }
         checking = true
         failed.removeAll()
         Task {
             defer { checking = false }
-            for item in favorites {
-                do {
-                    let app = try await ApplePackage.Lookup.lookup(bundleID: item.bundle, countryCode: item.region)
-                    guard app.bundleID == item.bundle, let i = favorites.firstIndex(where: { $0.id == item.id }) else { continue }
-                    guard app.version != favorites[i].version else { continue }
-                    favorites[i].version = app.version
+            for (region, items) in Dictionary(grouping: favorites, by: \.region) {
+                let country = region.lowercased()
+                var releases = Dictionary(known.filter { $0.country == country }.map { ($0.bundleID, $0) },
+                                          uniquingKeysWith: { first, _ in first })
+                let missing = items.map(\.bundle).filter { releases[$0] == nil }
+                for ids in AppleLookup.batches(bundleIDs: missing) {
+                    do {
+                        let batch = try await AppleLookup.fetchBatch(bundleIDs: ids, country: country)
+                        releases.merge(batch.releases) { _, new in new }
+                        if batch.stopAfterBatch { break }
+                    } catch { break }
+                }
+                for item in items {
+                    guard let i = favorites.firstIndex(where: { $0.id == item.id }) else { continue }
+                    guard let release = releases[item.bundle] else { failed.insert(item.id); continue }
+                    guard release.version != favorites[i].version else { continue }
+                    favorites[i].version = release.version
+                    if let version = release.externalVersionID, skipped[item.bundle] == country + "/" + version { continue }
                     favorites[i].unread = true
                     if notify {
                         let content = UNMutableNotificationContent()
                         content.title = item.name
-                        content.body = "版本 " + app.version
+                        content.body = "版本 " + release.version
+                        content.categoryIdentifier = "favorite-update"
                         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: item.id, content: content, trigger: nil))
                     }
-                } catch { failed.insert(item.id) }
+                }
             }
         }
     }
@@ -153,10 +179,13 @@ final class BatchUpdates: NativePage {
     private var results = [String: String]()
     private var chosen = [String: String]()
     private var installing = false
-    private var packages: [PackageManifest] = []
+    private var packages: [PackageManifest] {
+        get { Downloads.this.manifests.filter { model.library.batchIDs.contains($0.id) } }
+        set { model.library.batchIDs = Set(newValue.map(\.id)) }
+    }
     private var candidates: [AppRecord] {
         model.records.filter { record in
-            guard !record.installed.isSystem, let release = record.release,
+            guard record.effectiveBundleID == record.id, !record.installed.isSystem, !model.library.isSkipped(record), let release = record.release,
                   record.status(country: model.country) == .different else { return false }
             return VersionOrder.status(installed: record.installed.version, latest: release.version) == .update
         }
@@ -181,7 +210,10 @@ final class BatchUpdates: NativePage {
         })
         toggle.isEnabled = !working && !eligible.isEmpty
         navigationItem.rightBarButtonItem = toggle
-        let ready = packages.filter { $0.completed && Downloads.this.manifests.contains($0) }
+        let ready = packages.filter { item in
+            item.completed && Downloads.this.manifests.contains(item) &&
+                apps.contains { $0.id == item.package.id && $0.release?.version == item.package.software.version }
+        }
         contentUnavailableConfiguration = apps.isEmpty && ready.isEmpty ? UIContentUnavailableConfiguration.emptyState("暂无可更新应用", symbol: "checkmark.circle") : nil
         var controls = [NativeRow]()
         if !apps.isEmpty {
@@ -195,8 +227,10 @@ final class BatchUpdates: NativePage {
         let rows = apps.map { record in
             let id = record.id
             let accountID = account(for: record)
+            let state = packages.first { $0.package.id == record.id }?.state
+            let subtitle = state?.error ?? state?.status.title ?? accountID ?? "选择账户"
             let version = (record.installed.version ?? "") + " → " + (record.release?.version ?? "")
-            return NativeRow(title: record.installed.name, detail: version + "\n" + (results[id] ?? accountID ?? "选择账户"),
+            return NativeRow(title: record.installed.name, detail: version + "\n" + (results[id] ?? subtitle),
                 icon: model.localIconURL(for: record.installed) ?? record.release?.iconURL, action: { [weak self] in
                     guard let self, !working else { return }
                     if selected.remove(id) != nil { reload(); return }
@@ -207,7 +241,7 @@ final class BatchUpdates: NativePage {
                         self?.chosen[id] = key
                         self?.selected.insert(id)
                     })
-                }, badge: selection.contains(id) ? "已选" : nil, compact: true)
+                }, compact: true, checked: selection.contains(id))
         }
         return apps.isEmpty && controls.isEmpty ? [] : [NativeSection(rows: controls), NativeSection(rows: rows)]
     }
@@ -217,14 +251,20 @@ final class BatchUpdates: NativePage {
             for record in records {
                 guard navigationController?.topViewController === self else { break }
                 guard let id = account(for: record), let release = record.release else { continue }
+                results[record.id] = "正在请求下载…"
+                reload()
                 do {
                     let app = try await ApplePackage.Lookup.lookup(bundleID: record.effectiveBundleID, countryCode: release.country.uppercased())
                     guard app.bundleID == record.effectiveBundleID, app.version == release.version,
                           release.storeID == nil || String(app.id) == release.storeID else { throw StoreDownloadError.invalidPackage }
                     let item = try await Downloads.this.startDownload(for: AppStore.AppPackage(software: app), accountID: id)
-                    if !packages.contains(item) { packages.append(item) }
+                    packages.removeAll { $0.package.id == item.package.id }
+                    packages.append(item)
+                    if item.state.status == .paused || item.state.status == .failed {
+                        Downloads.this.performDownloadAction(for: item, action: .resume)
+                    }
                     selected.remove(record.id)
-                    results[record.id] = "已加入下载"
+                    results[record.id] = nil
                 } catch { results[record.id] = error.localizedDescription }
                 reload()
             }

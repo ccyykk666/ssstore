@@ -52,6 +52,7 @@ struct NativeRow {
     var productHeader = false
     var isDownload = false
     var progress: Double? = nil
+    var checked: Bool? = nil
     var toggle: (value: Bool, change: (Bool) -> Void)? = nil
     var skeleton: LoadingSkeletonView.Style? = nil
 
@@ -61,7 +62,7 @@ struct NativeRow {
 
     func hasSameContent(as other: NativeRow) -> Bool {
         title == other.title && detail == other.detail && icon == other.icon && color == other.color &&
-        toggle?.value == other.toggle?.value && badge == other.badge && metrics == other.metrics && compact == other.compact &&
+        checked == other.checked && toggle?.value == other.toggle?.value && badge == other.badge && metrics == other.metrics && compact == other.compact &&
         isDescription == other.isDescription && productHeader == other.productHeader &&
         isDownload == other.isDownload && progress == other.progress && skeleton == other.skeleton &&
         (action == nil) == (other.action == nil) && (delete == nil) == (other.delete == nil) && deleteTitle == other.deleteTitle
@@ -444,7 +445,11 @@ class NativePage: UITableViewController, NativeSheetContent {
         if row.icon != nil { config.image = image ?? UIImage(systemName: "app") }
         cell.contentConfiguration = config
         cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
-        if let toggle = row.toggle {
+        if let checked = row.checked {
+            cell.accessoryView = nil
+            cell.accessoryType = checked ? .checkmark : .none
+            cell.accessibilityTraits = checked ? [.button, .selected] : .button
+        } else if let toggle = row.toggle {
             let control = UISwitch()
             control.isOn = toggle.value
             control.accessibilityLabel = row.title

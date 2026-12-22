@@ -111,6 +111,17 @@ struct TransferChecks {
         let (parallelStats, _) = try await URLSession.shared.data(from: base.appendingPathComponent("stats"))
         let ranges = try JSONDecoder().decode([String: [String]].self, from: parallelStats)["/parallel"] ?? []
         precondition(ranges.filter { $0.hasPrefix("bytes=") }.count == 4, "One IPA must use four distinct ranges")
+        phase = "retry a single transient range"
+        let recovered: URL = try await withCheckedThrowingContinuation { continuation in
+            parallel.resume(id: UUID(), url: base.appendingPathComponent("parallel-transient")) { _, _ in }
+                completion: { continuation.resume(with: $0) }
+        }
+        let recoveredBytes = try Data(contentsOf: recovered)
+        precondition(SHA256.hash(data: recoveredBytes) == SHA256.hash(data: parallelExpected))
+        let (retryStats, _) = try await URLSession.shared.data(from: base.appendingPathComponent("stats"))
+        let requested = try JSONDecoder().decode([String: [String]].self, from: retryStats)["/parallel-transient"] ?? []
+        precondition(requested.filter { $0.hasPrefix("bytes=") }.count == 5)
+        precondition(requested.filter { $0.hasPrefix("bytes=0-") }.count == 2)
         phase = "parallel resume"
         print("Checking \(phase)"); fflush(stdout)
         let parallelResumeID = UUID()

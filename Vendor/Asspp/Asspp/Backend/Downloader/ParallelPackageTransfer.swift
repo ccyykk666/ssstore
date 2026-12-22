@@ -49,6 +49,7 @@ final class PackageTransfer {
                 }
                 var probe = URLRequest(url: url, timeoutInterval: 3)
                 probe.httpMethod = "HEAD"
+                probe.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
                 let response = (try? await session.data(for: probe))?.1 as? HTTPURLResponse
                 try Task.checkCancellation()
                 guard let response, response.statusCode == 200,
@@ -81,7 +82,7 @@ final class PackageTransfer {
                 var lastTime = ProcessInfo.processInfo.systemUptime
                 var lastBytes = bytes.values.reduce(0, +)
                 let notify: @MainActor (Int, Int64) -> Void = { index, value in
-                    bytes[index] = value
+                    bytes[index] = max(bytes[index] ?? 0, value)
                     let now = ProcessInfo.processInfo.systemUptime
                     guard now - lastTime >= 0.25 else { return }
                     let current = bytes.values.reduce(0, +)
@@ -98,13 +99,9 @@ final class PackageTransfer {
                             var request = URLRequest(url: url)
                             request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
                             request.setValue(validator, forHTTPHeaderField: "If-Range")
-                            let delegate = ChunkProgress { value in Task { @MainActor in notify(index, value) } }
-                            let temporary: URL
-                            let reply: URLResponse
-                            do { (temporary, reply) = try await session.download(for: request, delegate: delegate) }
-                            catch {
-                                if delegate.needsFallback { throw TransferError.unsupportedRange }
-                                throw error
+                            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+                            let (temporary, reply) = try await Self.downloadChunk(request, session: session) { value in
+                                Task { @MainActor in notify(index, value) }
                             }
                             defer { try? FileManager.default.removeItem(at: temporary) }
                             if (reply as? HTTPURLResponse)?.statusCode == 200 { throw TransferError.unsupportedRange }
@@ -147,6 +144,29 @@ final class PackageTransfer {
             }
         }
     }
+    // Retry only the failed range. Never retry cancellation, authorization
+    // errors, validator mismatches or a server asking us to back off.
+    private nonisolated static func downloadChunk(_ request: URLRequest, session: URLSession,
+        progress: @escaping @Sendable (Int64) -> Void) async throws -> (URL, URLResponse) {
+        for attempt in 0...1 {
+            try Task.checkCancellation()
+            let delegate = ChunkProgress(progress)
+            do {
+                let result = try await session.download(for: request, delegate: delegate)
+                guard attempt == 0, let http = result.1 as? HTTPURLResponse,
+                      [502, 503, 504].contains(http.statusCode),
+                      http.value(forHTTPHeaderField: "Retry-After") == nil else { return result }
+                try? FileManager.default.removeItem(at: result.0)
+            } catch {
+                if delegate.needsFallback { throw TransferError.unsupportedRange }
+                guard attempt == 0, let failure = error as? URLError,
+                      [.networkConnectionLost, .timedOut, .notConnectedToInternet].contains(failure.code) else { throw error }
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+        throw URLError(.badServerResponse)
+    }
+
     func pause(id: UUID) {
         if native.contains(id) { fallback.pause(id: id); return }
         stopping.insert(id); jobs[id]?.cancel()

@@ -98,8 +98,11 @@ final class NativeApps: NativeSearchPage {
         let listed = model.records.filter { includeSystem || !$0.installed.isSystem }
         let progress = model.matchProgress.flatMap { $0.scope == model.country ? $0 : nil }
         let revealed = progress.map { Set($0.revealedMatches.map(\.id)) }
-        let statistics = progress?.statistics(visibleIDs: Set(listed.map(\.id))) ?? ApplicationMatchStatistics(matches: listed.map { ApplicationMatch(record: $0, scope: model.country) })
-        if (filter == .failed && statistics.failures == 0) || (filter == .updates && statistics.updates == 0) { filter = .all }
+        let matches = listed.filter { revealed?.contains($0.id) ?? true }
+        let statistics = ApplicationMatchStatistics(matches: matches.map { ApplicationMatch(record: $0, scope: model.country) })
+        let skipped = matches.filter { model.library.isSkipped($0) && $0.status(country: model.country) == .different }.count
+        let updates = statistics.updates - skipped
+        if (filter == .failed && statistics.failures == 0) || (filter == .updates && updates == 0) { filter = .all }
         let key = "\(model.isChecking)|\(filter)|\(includeSystem)"
         if key != menuKey {
         menuKey = key
@@ -117,7 +120,7 @@ final class NativeApps: NativeSearchPage {
             UIAction(title: "显示系统应用", image: UIImage(systemName: "gearshape"), state: includeSystem ? .on : .off) { [weak self] _ in UserDefaults.standard.set(!includeSystem, forKey: "includeSystemApps"); self?.reload() }
         ]))
         }
-        var summary = [NativeRow(title: "", metrics: [statistics.applications, statistics.updates, statistics.pending, statistics.failures], metricActions: [
+        var summary = [NativeRow(title: "", metrics: [statistics.applications, updates, statistics.pending, statistics.failures], metricActions: [
             0: { [weak self] in self?.showApplications() },
             1: { [weak self] in self?.showApplications(.updates) },
             2: { [weak self] in self?.showApplications(.pending) },
@@ -129,8 +132,8 @@ final class NativeApps: NativeSearchPage {
             let included: Bool
             switch filter {
             case .all: included = true
-            case .attention: included = matched && record.status(country: model.country) != .current
-            case .updates: included = matched && [.different, .update].contains(record.status(country: model.country))
+            case .attention: included = matched && !model.library.isSkipped(record) && record.status(country: model.country) != .current
+            case .updates: included = matched && !model.library.isSkipped(record) && [.different, .update].contains(record.status(country: model.country))
             case .pending: included = matched && record.error == nil && record.status(country: model.country) == .unknown
             case .failed: included = matched && record.error != nil
             }
@@ -142,7 +145,7 @@ final class NativeApps: NativeSearchPage {
         let rows = filtered.map { record -> NativeRow in
             let matched = revealed?.contains(record.id) ?? true
             let status = record.status(country: model.country)
-            let update = matched && (status == .different || status == .update)
+            let update = matched && !model.library.isSkipped(record) && (status == .different || status == .update)
             let tag = update ? "新版本" : (matched && status == .unknown ? "待核对" : "")
             return NativeRow(title: record.installed.name, detail: "本机 \(record.displayedVersion(country: model.country) ?? "未知")　商店 \(record.release.flatMap { $0.matches(scope: self.model.country) ? $0.version : nil } ?? "—")" + (matched && record.error != nil ? "\n查询失败" : ""), icon: model.localIconURL(for: record.installed) ?? record.release?.iconURL, action: { [weak self] in guard let self else { return }; push(NativeAppDetail(model, id: record.id)) }, delete: { [weak self] in self?.model.ignoreApp(record.id) }, deleteTitle: "忽略", badge: tag.isEmpty ? nil : tag, compact: true)
         }
@@ -157,6 +160,14 @@ final class NativeAppDetail: NativePage {
     required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
         guard let record = model.records.first(where: { $0.id == id }) else { return [] }
+        if record.status(country: model.country) == .different {
+            let skipped = model.library.isSkipped(record)
+            let skip = UIAction(title: skipped ? "恢复此版本提醒" : "忽略此版本", image: UIImage(systemName: skipped ? "bell" : "bell.slash")) { [weak self] _ in
+                self?.model.library.toggleSkip(record)
+                self?.model.updateWidget()
+            }
+            navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [skip]))
+        } else { navigationItem.rightBarButtonItem = nil }
         let app = record.installed
         let version = record.displayedVersion(country: model.country)
         var fields = [

@@ -36,6 +36,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         request_range = self.headers.get("Range", "")
         requests[self.path].append(request_range or "GET")
+        if self.path == "/parallel-transient" and request_range.startswith("bytes=0-") and requests[self.path].count(request_range) == 1:
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path == "/denied":
             self.send_response(403)
             self.send_header("Content-Length", "0")

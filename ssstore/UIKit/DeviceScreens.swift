@@ -56,7 +56,7 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
                     if !enabled { model.library.notify = false; return }
                     Task {
                         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true
-                        model.library.notify = granted
+                        self.model.library.notify = granted
                         if !granted {
                             self.tableView.reloadData()
                             self.alert("请在系统设置中允许通知。")
@@ -214,6 +214,16 @@ final class NativePairing: NativePage, UIDocumentPickerDelegate {
         else { rows.append(link(model.hasPairing ? "重新配对" : "创建配对") { [weak self] in self?.model.createPairingOnDevice() }) }
         rows.append(link("导入配对文件") { [weak self] in guard let self else { return }; let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true); picker.delegate = self; present(picker, animated: true) })
         if model.hasPairing {
+            if !controller.isActive {
+                rows.append(NativeRow(title: working ? "正在检查连接…" : "检查连接", color: .systemBlue,
+                    action: working || model.busy ? nil : { [weak self] in
+                        guard let self else { return }
+                        run { [self] in
+                            try await model.checkPairing()
+                            alert("配对连接正常")
+                        }
+                    }))
+            }
             rows.append(link("导出配对文件") { [weak self] in guard let self else { return }; do { let file = temporaryDirectory.appendingPathComponent("ssstore-pairing.plist"); try model.pairingDataForExport().write(to: file, options: [.atomic, .completeFileProtection]); let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true); present(picker, animated: true) } catch { alert(error.localizedDescription) } })
             rows.append(NativeRow(title: "删除配对文件", color: .systemRed, action: { [weak self] in self?.confirm("删除配对文件？") { [weak self] in self?.model.removePairing() } }))
         }
