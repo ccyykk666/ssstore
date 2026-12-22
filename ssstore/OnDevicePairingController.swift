@@ -255,7 +255,7 @@ final class OnDevicePairingController: NSObject, ObservableObject, NetServiceDel
 
     private func record(_ event: String) {
         let elapsed = Date().timeIntervalSince(startedAt)
-        diagnostics.append(String(format: "%.1fs · %@", elapsed, event))
+        diagnostics.append(String(format: "%.1fs　%@", elapsed, event))
         if diagnostics.count > 60 { diagnostics.removeFirst(diagnostics.count - 60) }
     }
 

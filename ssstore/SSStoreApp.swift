@@ -30,6 +30,11 @@ final class SSStoreSceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let url = URLContexts.first?.url { open(url) }
     }
     private func open(_ url: URL) {
+        if url.scheme == "ssstore", url.host == "library",
+           let target = StoreDestination(rawValue: url.lastPathComponent), target != .refresh {
+            (window?.rootViewController as? NativeTabs)?.navigate(target)
+            return
+        }
         guard let link = AppStoreLink(url: url) else { return }
         (window?.rootViewController as? NativeTabs)?.openStoreLink(link)
     }

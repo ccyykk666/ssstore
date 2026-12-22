@@ -1,12 +1,13 @@
 import Foundation
 import Combine
+import WidgetKit
 import UIKit
 import UpdateCore
 
 @MainActor
 final class AppModel: ObservableObject {
     @Published var records: [AppRecord] = []
-    @Published var busy = false
+    @Published var busy = false { didSet { if !busy { scheduleLoopbackStop() } } }
     @Published var activity = ""
     @Published private(set) var installationBackgroundNotice: String?
     @Published var isChecking = false
@@ -37,6 +38,9 @@ final class AppModel: ObservableObject {
     let pairingURL: URL
     private let inspectionReceiptsURL: URL
     let pairingController = OnDevicePairingController()
+    let library = AppLibrary()
+    private var automaticStop: Task<Void, Never>?
+    private var startedLoopback = false
     let pairingLoopback = PairingLoopbackController()
 
     init() {
@@ -92,10 +96,23 @@ final class AppModel: ObservableObject {
 
     var canChangePairingConnection: Bool { !busy && !pairingController.isActive }
 
+    private func scheduleLoopbackStop() {
+        guard startedLoopback, library.autoDisconnect else { return }
+        automaticStop?.cancel()
+        automaticStop = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            guard let self, !busy, !pairingController.isActive, startedLoopback,
+                  library.autoDisconnect, pairingConnection == .builtIn else { return }
+            do { try await setPairingLoopbackEnabled(false) }
+            catch { message = error.localizedDescription }
+        }
+    }
+
     func selectPairingConnection(_ connection: PairingConnection) async throws {
         guard canChangePairingConnection, connection != pairingConnection else { return }
         busy = true
         defer { busy = false }
+        startedLoopback = false
         switch connection {
         case .thirdParty: try await pairingLoopback.disconnect()
         case .builtIn: await pairingLoopback.refreshStatus()
@@ -107,12 +124,21 @@ final class AppModel: ObservableObject {
         guard pairingConnection == .builtIn, canChangePairingConnection else { return }
         busy = true
         defer { busy = false }
+        startedLoopback = false
         if !enabled { try await pairingLoopback.disconnect() }
         else if pairingLoopback.canStart { try await pairingLoopback.connect() }
     }
 
     private func pairingEndpoint() async throws -> (address: String, port: UInt16) {
         if pairingConnection == .builtIn {
+            automaticStop?.cancel()
+            if library.autoConnect {
+                await pairingLoopback.refreshStatus()
+                if pairingLoopback.canStart {
+                    try await pairingLoopback.connect()
+                    startedLoopback = true
+                }
+            }
             try await pairingLoopback.requireConnection()
             return (PairingLoopback.peerAddress, PairingLoopback.port)
         }
@@ -142,6 +168,7 @@ final class AppModel: ObservableObject {
         defer { busy = false; activity = "" }
         let path = pairingURL.path
         let iconsPath = iconsDirectory.path
+        let baseline = scannedAt == nil ? nil : records.map(\.installed)
         let ignoredBundleIDs = Array(ignoredApps.bundleIDs)
         scanWarning = ""
         do {
@@ -166,7 +193,9 @@ final class AppModel: ObservableObject {
             }
             // The final inventory includes InstallationProxy's version metadata.
             // Merge it before starting version queries, even if a UI callback is queued.
-            merge(try InventoryParser.parse(data), origin: "本机读取", complete: true)
+            let apps = try InventoryParser.parse(data)
+            merge(apps, origin: "本机读取", complete: true)
+            if let baseline { library.record(InstallationChange.compare(baseline, records.map(\.installed))) }
         } catch { message = error.localizedDescription; return false }
         return true
     }
@@ -184,6 +213,7 @@ final class AppModel: ObservableObject {
         recordMatches(records.filter { $0.installed.isSystem }, scope: country)
         checkUpdates()
         await checkTask?.value
+        library.refreshFavorites()
     }
 
     func inspect(_ operation: InspectionOperation, bundleID: String = "", path: String = "/",
@@ -319,7 +349,7 @@ final class AppModel: ObservableObject {
                             guard !cancellation.isCancelled else { return }
                             self.activity = stage
                             execution.update(completed: Int64(min(1, max(0, fraction)) * 1000), name: name,
-                                subtitle: stage + " · \(Int(min(1, max(0, fraction)) * 100))%")
+                                subtitle: stage + "　\(Int(min(1, max(0, fraction)) * 100))%")
                             progress(stage, fraction)
                         }
                     }
@@ -387,6 +417,7 @@ final class AppModel: ObservableObject {
             let index = records.firstIndex(where: { $0.id == app.id })
             var record = index.map { records[$0] } ?? AppRecord(installed: app)
             if localIconURL(for: app) == nil { app.localIconKey = record.installed.localIconKey }
+            library.record(InstallationChange.compare(index.map { [records[$0].installed] } ?? [], [app]))
             record.installed = app
             if let index { records[index] = record }
             else {
@@ -471,6 +502,7 @@ final class AppModel: ObservableObject {
             record.installed = app
             return record
         })
+        guard complete else { return }
         scannedAt = Date()
         inventoryOrigin = origin
         persist()
@@ -618,6 +650,13 @@ final class AppModel: ObservableObject {
     }
 
     private func persist() {
+        if let url = WidgetCounts.location {
+            let count = records.filter { !$0.installed.isSystem && ApplicationMatch(record: $0, scope: country).outcome == .update }.count
+            if (try? String(contentsOf: url, encoding: .utf8)) != String(count) {
+                try? String(count).write(to: url, atomically: true, encoding: .utf8)
+                WidgetCenter.shared.reloadTimelines(ofKind: "StoreOverview")
+            }
+        }
         do {
             let saved = SavedInventory(records: records, scannedAt: scannedAt, origin: inventoryOrigin)
             try JSONEncoder().encode(saved).write(to: storage, options: [.atomic, .completeFileProtection])

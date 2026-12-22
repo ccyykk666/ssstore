@@ -104,6 +104,14 @@ final class NativeApps: NativeSearchPage {
         if key != menuKey {
         menuKey = key
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIAction(title: "批量更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+                guard let self else { return }
+                push(BatchUpdates(model, title: "批量更新"))
+            },
+            UIAction(title: "更新记录", image: UIImage(systemName: "clock")) { [weak self] _ in
+                guard let self else { return }
+                push(ChangeList(model, title: "更新记录"))
+            },
             UIAction(title: "停止刷新", image: UIImage(systemName: "stop.circle"), attributes: model.isChecking ? [] : .hidden) { [weak self] _ in self?.model.cancelCheck() },
             UIAction(title: "仅显示差异项", image: UIImage(systemName: "line.3.horizontal.decrease"), state: filter == .attention ? .on : .off) { [weak self] _ in guard let self else { return }; filter = filter == .attention ? .all : .attention; reload() },
             UIAction(title: "显示系统应用", image: UIImage(systemName: "gearshape"), state: includeSystem ? .on : .off) { [weak self] _ in UserDefaults.standard.set(!includeSystem, forKey: "includeSystemApps"); self?.reload() }
@@ -136,7 +144,7 @@ final class NativeApps: NativeSearchPage {
             let status = record.status(country: model.country)
             let update = matched && (status == .different || status == .update)
             let tag = update ? "新版本" : (matched && status == .unknown ? "待核对" : "")
-            return NativeRow(title: record.installed.name, detail: "本机 \(record.displayedVersion(country: model.country) ?? "未知") · 商店 \(record.release.flatMap { $0.matches(scope: self.model.country) ? $0.version : nil } ?? "—")" + (matched && record.error != nil ? "\n查询失败" : ""), icon: model.localIconURL(for: record.installed) ?? record.release?.iconURL, action: { [weak self] in guard let self else { return }; push(NativeAppDetail(model, id: record.id)) }, delete: { [weak self] in self?.model.ignoreApp(record.id) }, deleteTitle: "忽略", badge: tag.isEmpty ? nil : tag, compact: true)
+            return NativeRow(title: record.installed.name, detail: "本机 \(record.displayedVersion(country: model.country) ?? "未知")　商店 \(record.release.flatMap { $0.matches(scope: self.model.country) ? $0.version : nil } ?? "—")" + (matched && record.error != nil ? "\n查询失败" : ""), icon: model.localIconURL(for: record.installed) ?? record.release?.iconURL, action: { [weak self] in guard let self else { return }; push(NativeAppDetail(model, id: record.id)) }, delete: { [weak self] in self?.model.ignoreApp(record.id) }, deleteTitle: "忽略", badge: tag.isEmpty ? nil : tag, compact: true)
         }
         return [NativeSection(rows: summary), NativeSection(title: "共\(filtered.count)个应用", rows: rows.isEmpty ? [NativeRow(title: "暂无匹配应用")] : rows)]
     }
@@ -234,6 +242,12 @@ final class NativeStoreSearch: NativeSearchPage {
         buttons.forEach { $0.tintColor = .label }
         }
         var sections: [NativeSection] = []
+        if term.isEmpty {
+            sections.append(NativeSection(rows: [link("我的收藏") { [weak self] in
+                guard let self else { return }
+                push(FavoriteList(model, title: "我的收藏"))
+            }]))
+        }
         if !localResults.isEmpty {
             sections.append(NativeSection(title: "本机应用", rows: localResults.map { record in
                 NativeRow(title: record.installed.name, detail: record.id,

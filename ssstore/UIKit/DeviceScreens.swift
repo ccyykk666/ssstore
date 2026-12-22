@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 import Combine
 import Observation
 import ApplePackage
@@ -49,7 +50,25 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
                     guard let self else { return }; push(NativeManifestService(model))
                 }),
             ]),
+            NativeSection(title: "收藏", rows: [
+                NativeRow(title: "更新通知", toggle: (model.library.notify, { [weak self] enabled in
+                    guard let self else { return }
+                    if !enabled { model.library.notify = false; return }
+                    Task {
+                        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true
+                        model.library.notify = granted
+                        if !granted {
+                            self.tableView.reloadData()
+                            self.alert("请在系统设置中允许通知。")
+                        }
+                    }
+                })),
+            ]),
             NativeSection(title: "下载管理", rows: [
+                link("存储空间") { [weak self] in
+                    guard let self else { return }
+                    push(StorageBreakdown(model, title: "存储空间"))
+                },
                 NativeRow(title: clearingCache ? "正在清理缓存…" : (cacheStatus.isEmpty ? "清理缓存" : cacheStatus),
                     color: .systemBlue, action: clearingCache || working || model.busy ? nil : { [weak self] in self?.clearCache() }),
                 NativeRow(title: "删除全部下载", color: .systemRed, action: { [weak self] in
@@ -85,6 +104,11 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
                         guard let self else { return }
                         run { try await self.model.setPairingLoopbackEnabled(enable) }
                     } : nil))
+            }
+            let library = model.library
+            rows.append(NativeRow(title: "按需启动", toggle: (library.autoConnect, { library.autoConnect = $0 })))
+            if library.autoConnect {
+                rows.append(NativeRow(title: "空闲后断开", toggle: (library.autoDisconnect, { library.autoDisconnect = $0 })))
             }
             rows.append(NativeRow(title: "配对地址", detail: "\(PairingLoopback.peerAddress):\(PairingLoopback.port)"))
         } else {
@@ -241,9 +265,19 @@ final class NativeLogs: UIViewController, NativeSheetContent, UITextViewDelegate
             textView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             textView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
         ])
-        let copy = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction: UIAction(title: "复制全部日志") { [weak self] _ in self?.copyLogs() })
-        copy.accessibilityLabel = "复制全部日志"
-        navigationItem.rightBarButtonItem = copy
+        let copy = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction: UIAction(title: "复制日志") { [weak self] _ in self?.copyLogs() })
+        copy.accessibilityLabel = "复制日志"
+        let filter = UIBarButtonItem(image: UIImage(systemName: "line.3.horizontal.decrease.circle"), menu: UIMenu(children:
+            ["全部", "错误与警告", "账户", "下载", "安装", "回环"].map { title in
+                UIAction(title: title) { [weak self] _ in
+                    self?.logFilter = title
+                    self?.title = title == "全部" ? "日志" : title
+                    self?.renderedRevision = nil
+                    self?.textView.selectedRange = NSRange(location: 0, length: 0)
+                    self?.refresh()
+                }
+            }))
+        navigationItem.rightBarButtonItems = [copy, filter]
         observer = NotificationCenter.default.addObserver(forName: LogManager.didChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.scheduleRefresh() }
         }
@@ -273,8 +307,14 @@ final class NativeLogs: UIViewController, NativeSheetContent, UITextViewDelegate
             self?.refresh()
         }
     }
+    private var logFilter = "全部"
     private func report(_ messages: [String]) -> String {
-        DiagnosticLog.report(messages: messages,
+        let keywords = ["错误与警告": ["[error]", "[warning]", "[critical]"], "账户": ["auth ", "authentication"],
+                        "下载": ["download"], "安装": ["install"], "回环": ["loopback"]]
+        let visible = keywords[logFilter].map { keys in
+            messages.filter { message in keys.contains { message.localizedCaseInsensitiveContains($0) } }
+        } ?? messages
+        return DiagnosticLog.report(messages: visible,
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
             build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
             system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
@@ -302,7 +342,7 @@ final class NativeLogs: UIViewController, NativeSheetContent, UITextViewDelegate
         // Always take a new snapshot, even while the user is selecting older text.
         UIPasteboard.general.string = report(LogManager.shared.getMessages())
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        UIAccessibility.post(notification: .announcement, argument: "已复制全部日志")
+        UIAccessibility.post(notification: .announcement, argument: "已复制日志")
         navigationItem.rightBarButtonItem?.image = UIImage(systemName: "checkmark")
         feedbackTask?.cancel()
         feedbackTask = Task { [weak self] in

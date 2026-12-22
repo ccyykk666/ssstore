@@ -52,6 +52,7 @@ struct NativeRow {
     var productHeader = false
     var isDownload = false
     var progress: Double? = nil
+    var toggle: (value: Bool, change: (Bool) -> Void)? = nil
     var skeleton: LoadingSkeletonView.Style? = nil
 
     static func placeholder(_ style: LoadingSkeletonView.Style, label: String = "") -> NativeRow {
@@ -60,7 +61,7 @@ struct NativeRow {
 
     func hasSameContent(as other: NativeRow) -> Bool {
         title == other.title && detail == other.detail && icon == other.icon && color == other.color &&
-        badge == other.badge && metrics == other.metrics && compact == other.compact &&
+        toggle?.value == other.toggle?.value && badge == other.badge && metrics == other.metrics && compact == other.compact &&
         isDescription == other.isDescription && productHeader == other.productHeader &&
         isDownload == other.isDownload && progress == other.progress && skeleton == other.skeleton &&
         (action == nil) == (other.action == nil) && (delete == nil) == (other.delete == nil) && deleteTitle == other.deleteTitle
@@ -443,7 +444,15 @@ class NativePage: UITableViewController, NativeSheetContent {
         if row.icon != nil { config.image = image ?? UIImage(systemName: "app") }
         cell.contentConfiguration = config
         cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
-        if let badge = row.badge {
+        if let toggle = row.toggle {
+            let control = UISwitch()
+            control.isOn = toggle.value
+            control.accessibilityLabel = row.title
+            control.addAction(UIAction { [weak control] _ in
+                if let control { toggle.change(control.isOn) }
+            }, for: .valueChanged)
+            cell.accessoryView = control
+        } else if let badge = row.badge {
             let label = (cell.accessoryView as? UILabel) ?? UILabel(); label.text = badge; label.textColor = badge == "新版本" ? .systemGreen : .secondaryLabel
             label.font = .preferredFont(forTextStyle: row.isDownload ? .subheadline : .caption1); label.adjustsFontForContentSizeCategory = true
             label.sizeToFit(); cell.accessoryView = label

@@ -73,6 +73,14 @@ final class NativeProduct: NativePage {
         let accounts = AppStore.this.eligibleAccounts(for: region)
         if !accounts.contains(where: { $0.id == accountID }) { accountID = accounts.first?.id }
         let app = package.software
+        let favorite = StoreFavorite(region: region, bundle: app.bundleID, name: app.name, artwork: app.artworkUrl, version: app.version)
+        let library = model.library
+        let saved = library.favorites.contains { $0.id == favorite.id }
+        let star = UIBarButtonItem(image: UIImage(systemName: saved ? "star.fill" : "star"), primaryAction: UIAction(title: saved ? "取消收藏" : "收藏") { _ in
+            if saved { library.favorites.removeAll { $0.id == favorite.id } }
+            else if !library.favorites.contains(where: { $0.id == favorite.id }) { library.favorites.insert(favorite, at: 0) }
+        })
+        navigationItem.rightBarButtonItem = star
         let descriptionRow = NativeRow(title: app.description, isDescription: true)
         var header = [NativeRow(title: app.name, detail: app.sellerName, icon: URL(string: app.artworkUrl), badge: app.formattedPrice ?? "—", productHeader: true), descriptionRow]
         header.append(link("版本 \(app.version)") { [weak self] in guard let self else { return }; push(NativeHistory(model, archive: AppPackageArchive(accountID: accountID, region: region, package: package))) })
@@ -84,6 +92,12 @@ final class NativeProduct: NativePage {
             releaseNotes = nil
         }
         var sections = Self.productSections(header: header, notes: releaseNotes, app: app)
+        if accounts.count > 1 {
+            sections.append(NativeSection(rows: [NativeRow(title: "下载账户", detail: accountID ?? "", action: { [weak self] in
+                guard let self else { return }
+                push(NativeChoices(model, title: "下载账户", items: accounts.map { ($0.id, $0.account.email) }) { [weak self] id in self?.accountID = id })
+            })]))
+        }
         if accountID == nil { sections.append(NativeSection(rows: [NativeRow(title: "请添加此地区的账户。", color: .systemOrange)])) }
         return sections
     }
@@ -215,7 +229,15 @@ private final class NativeHistoryVersion: NativePage {
         } else {
             notes = NativeSection(title: "新功能", rows: [NativeRow(title: "暂无更新日志")])
         }
+        let local = model.records.first { $0.id == package.id }?.installed
+        var comparison = [NativeRow(title: "所选版本", detail: package.software.version)]
+        if let version = local?.version { comparison.insert(NativeRow(title: "本机版本", detail: version), at: 0) }
+        comparison.append(NativeRow(title: "商店版本", detail: archive.package.software.version))
+        if let date = archive.historyMetadata[versionID]?.releaseDate {
+            comparison.append(NativeRow(title: "发布时间", detail: date.formatted(date: .long, time: .omitted)))
+        }
         return [
+            NativeSection(rows: comparison),
             notes,
             NativeSection(rows: [working ? NativeRow(title: "正在请求下载…") : link("下载") { [weak self] in self?.download() }]),
         ]
@@ -261,6 +283,15 @@ final class NativeAccountDetail: NativePage {
         return [NativeSection(rows: [
             NativeRow(title: user.account.email),
             NativeRow(title: "地区", detail: user.account.store),
+            link("下载记录") { [weak self] in
+                guard let self else { return }
+                let page = AccountDownloads(model, title: "下载记录")
+                page.accountID = id
+                push(page)
+            },
+            link("Apple 购买记录") {
+                UIApplication.shared.open(URL(string: "https://reportaproblem.apple.com/")!)
+            },
             NativeRow(title: "Directory Services ID", detail: user.account.directoryServicesIdentifier),
             NativeRow(title: "密码令牌", detail: "••••••••"),
             NativeRow(title: working ? "正在轮换密码令牌…" : rotationStatus, color: .systemBlue,
@@ -465,18 +496,24 @@ final class NativeDownloads: NativePage {
         })
         accounts.accessibilityLabel = "账户管理"
         navigationItem.rightBarButtonItem = accounts
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in
+        let add = UIAction(title: "通过 Bundle ID 下载", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
             guard let self else { return }
             edit("Bundle ID") { [weak self] bundle in
                 guard let self else { return }
                 let accounts = AppStore.this.accounts
+                guard !accounts.isEmpty else { alert("请先添加账户。"); return }
                 let picker = NativeChoices(model, title: "选择账户", items: accounts.map { ($0.id, $0.account.email) }) { [weak self] id in
                     guard let self, let account = accounts.first(where: { $0.id == id }), let region = ApplePackage.Configuration.countryCode(for: StoreProtocol.storefrontIdentifier(account.account.store)) else { return }
                     run { let app = try await ApplePackage.Lookup.lookup(bundleID: bundle, countryCode: region); try await Downloads.this.startDownload(for: AppStore.AppPackage(software: app), accountID: id) }
                 }
                 push(picker)
             }
-        })
+        }
+        let library = UIAction(title: "安装包管理", image: UIImage(systemName: "shippingbox")) { [weak self] _ in
+            guard let self else { return }
+            push(PackageLibrary(model, title: "安装包管理"))
+        }
+        navigationItem.leftBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "plus"), menu: UIMenu(children: [add, library]))
     }
     override func rows() -> [NativeSection] {
         var sections: [NativeSection] = []
@@ -487,7 +524,7 @@ final class NativeDownloads: NativePage {
             let detail = [package.state.error ?? package.state.status.title,
                           showPercent ? "\(Int(package.state.percent * 100))%" : "",
                           package.state.status == .downloading ? package.state.speed : ""]
-                .filter { !$0.isEmpty }.joined(separator: " · ")
+                .filter { !$0.isEmpty }.joined(separator: "　")
             return NativeRow(title: package.package.software.name, detail: detail,
                              icon: URL(string: package.package.software.artworkUrl),
                              action: { [weak self] in guard let self else { return }; self.push(NativePackage(self.model, package: package)) },
@@ -744,7 +781,7 @@ final class NativeCompatibleInstall: NativePage {
         case .sendingPayload:
             let fraction = installer.payloadSize > 0 ? Double(installer.sentBytes) / Double(installer.payloadSize) : 0
             backgroundExecution.update(completed: Int64(fraction * 1000), name: name,
-                subtitle: "正在发送安装包 · \(Int(fraction * 100))%")
+                subtitle: "正在发送安装包　\(Int(fraction * 100))%")
         case .completed(let result):
             awaitingSystem = false
             if (try? result.get()) != nil {

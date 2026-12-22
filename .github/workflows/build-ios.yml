@@ -5,6 +5,7 @@ on:
     paths:
       - 'ssstore/**'
       - 'ShareExtension/**'
+      - 'StoreWidget/**'
       - 'LoopbackTunnel/**'
       - 'Shared/**'
       - 'Packages/**'

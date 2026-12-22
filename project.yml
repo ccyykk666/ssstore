@@ -39,8 +39,8 @@ settings:
     SWIFT_VERSION: "5.9"
     CLANG_ENABLE_MODULES: YES
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    MARKETING_VERSION: "0.38.0"
-    CURRENT_PROJECT_VERSION: "134"
+    MARKETING_VERSION: "0.39.0"
+    CURRENT_PROJECT_VERSION: "135"
   configs:
     Release:
       # Keep crash symbols in a separate dSYM instead of shipping the executable's
@@ -99,6 +99,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: ssstore/Loopback.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
+      - target: StoreWidget
+        embed: true
       - target: ShareExtension
         embed: true
       - target: LoopbackTunnel
@@ -126,6 +128,28 @@ targets:
         product: OrderedCollections
       - package: ZIPFoundation
         product: ZIPFoundation
+  StoreWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: StoreWidget
+        excludes: [Info.plist, StoreWidget.entitlements]
+      - path: Shared/WidgetCounts.swift
+    info:
+      path: StoreWidget/Info.plist
+      properties:
+        CFBundleDisplayName: ssstore
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.personal.ssstore.StoreWidget
+        CODE_SIGN_ENTITLEMENTS: StoreWidget/StoreWidget.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
   ShareExtension:
     type: app-extension
     platform: iOS

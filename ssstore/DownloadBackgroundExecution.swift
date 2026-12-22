@@ -90,7 +90,7 @@ final class DownloadBackgroundExecution {
         entries[request.id]?.completed = min(999, Int64(request.state.percent * 1000))
         entries[request.id]?.subtitle = request.state.status == .processing
             ? "正在整理安装包…"
-            : ["\(Int(request.state.percent * 100))%", request.state.speed].filter { !$0.isEmpty }.joined(separator: " · ")
+            : ["\(Int(request.state.percent * 100))%", request.state.speed].filter { !$0.isEmpty }.joined(separator: "　")
         updateActivity()
     }
 
@@ -120,7 +120,7 @@ final class DownloadBackgroundExecution {
         task.progress.completedUnitCount = completed
         let activeCount = entries.values.filter(\.active).count
         let title = activeCount == 1 ? current.name : "ssstore：\(activeCount) 个下载"
-        let subtitle = activeCount == 1 ? current.subtitle : current.name + " · " + current.subtitle
+        let subtitle = activeCount == 1 ? current.subtitle : current.name + "　" + current.subtitle
         if lastTitle != title || lastSubtitle != subtitle {
             task.updateTitle(title, subtitle: subtitle)
             lastTitle = title; lastSubtitle = subtitle
