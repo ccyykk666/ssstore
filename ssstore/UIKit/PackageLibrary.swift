@@ -4,6 +4,17 @@ import CryptoKit
 import UpdateCore
 import UniformTypeIdentifiers
 
+private enum IPAReadError: LocalizedError {
+    case invalid, oversized
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid: "安装包格式无效或文件已损坏。"
+        case .oversized: "解压后超过 16 GB，无法校验。"
+        }
+    }
+}
+
 struct IPAFile: Sendable {
     let url: URL
     let name: String
@@ -23,17 +34,17 @@ struct IPAFile: Sendable {
         let archive = try Archive(url: url, accessMode: .read)
         let entries = archive.filter { StoreDownloadProtocol.isMainInfoPlist($0.path) }
         guard entries.count == 1, let entry = entries.first, entry.type == .file, entry.uncompressedSize <= 1_048_576 else {
-            throw StoreDownloadError.invalidPackage
+            throw IPAReadError.invalid
         }
         var data = Data()
         let crc = try archive.extract(entry) { chunk in
-            guard data.count + chunk.count <= 1_048_576 else { throw StoreDownloadError.invalidPackage }
+            guard data.count + chunk.count <= 1_048_576 else { throw IPAReadError.invalid }
             data.append(chunk)
         }
         guard crc == entry.checksum,
               let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let bundle = info["CFBundleIdentifier"] as? String, !bundle.isEmpty,
-              let version = info["CFBundleShortVersionString"] as? String else { throw StoreDownloadError.invalidPackage }
+              let version = info["CFBundleShortVersionString"] as? String else { throw IPAReadError.invalid }
         let types = info["CFBundleURLTypes"] as? [[String: Any]] ?? []
         let plugins = archive.compactMap { item -> String? in
             let parts = item.path.split(separator: "/")
@@ -53,12 +64,12 @@ struct IPAFile: Sendable {
         var remaining: UInt64 = 16 * 1024 * 1024 * 1024
         for entry in archive where entry.type == .file {
             try Task.checkCancellation()
-            guard entry.uncompressedSize <= remaining else { throw StoreDownloadError.invalidPackage }
+            guard entry.uncompressedSize <= remaining else { throw IPAReadError.oversized }
             let crc = try archive.extract(entry) { data in
-                guard UInt64(data.count) <= remaining else { throw StoreDownloadError.invalidPackage }
+                guard UInt64(data.count) <= remaining else { throw IPAReadError.oversized }
                 remaining -= UInt64(data.count)
             }
-            guard entry.checksum == crc else { throw StoreDownloadError.invalidPackage }
+            guard entry.checksum == crc else { throw IPAReadError.invalid }
         }
     }
 
@@ -66,7 +77,7 @@ struct IPAFile: Sendable {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         guard source.pathExtension.lowercased() == "ipa", try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-            throw StoreDownloadError.invalidPackage
+            throw IPAReadError.invalid
         }
         let fm = FileManager.default
         var folder = directory
@@ -131,7 +142,10 @@ final class PackageLibrary: NativeSearchPage, UIDocumentPickerDelegate {
     }
     override func rows() -> [NativeSection] {
         navigationItem.rightBarButtonItem?.isEnabled = !working
-        if working && items.isEmpty { return [.loading(.detail, label: "读取安装包")] }
+        if working && items.isEmpty {
+            contentUnavailableConfiguration = nil
+            return [.loading(.detail, label: "读取安装包")]
+        }
         let groups = Dictionary(grouping: items.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.bundle.localizedCaseInsensitiveContains(query) }, by: \.bundle)
         var sections = groups.values.sorted { $0[0].name.localizedStandardCompare($1[0].name) == .orderedAscending }.map { group in
             NativeSection(title: group[0].name, rows: group.sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }.map { file in
@@ -148,7 +162,7 @@ final class PackageLibrary: NativeSearchPage, UIDocumentPickerDelegate {
             })
         }
         if rejected > 0 { sections.append(NativeSection(rows: [NativeRow(title: "\(rejected) 个安装包无法读取", color: .systemOrange)])) }
-        contentUnavailableConfiguration = sections.isEmpty ? UIContentUnavailableConfiguration.emptyState("暂无安装包", symbol: "shippingbox") : nil
+        contentUnavailableConfiguration = sections.isEmpty ? UIContentUnavailableConfiguration.emptyState(query.isEmpty ? "暂无安装包" : "未找到安装包", symbol: query.isEmpty ? "shippingbox" : "magnifyingglass") : nil
         return sections
     }
 }

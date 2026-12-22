@@ -219,8 +219,8 @@ final class NativePairing: NativePage, UIDocumentPickerDelegate {
                     action: working || model.busy ? nil : { [weak self] in
                         guard let self else { return }
                         run { [self] in
-                            try await model.checkPairing()
-                            alert("配对连接正常")
+                            try await self.model.checkPairing()
+                            self.alert("配对连接正常")
                         }
                     }))
             }
