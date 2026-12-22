@@ -29,3 +29,23 @@ enum AuthenticationRoute {
         return components.url
     }
 }
+
+public enum StoreVerificationCode {
+    public struct Rejected: LocalizedError {
+        public var errorDescription: String? { "验证码无效或已过期，请输入新的验证码。" }
+    }
+
+    public static func normalized(_ input: String) -> String? {
+        let digits = input.filter { !$0.isWhitespace }
+        guard digits.utf8.count == 6, digits.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return digits
+    }
+
+    static func rejected(_ response: [String: Any], submitted: Bool) -> Bool {
+        guard submitted else { return false }
+        let failure = response["failureType"]
+        if failure as? String == "5005" || failure as? Int == 5005 { return true }
+        guard failure == nil || failure as? String == "" else { return false }
+        return response["customerMessage"] as? String == "MZFinance.BadLogin.Configurator_message"
+    }
+}

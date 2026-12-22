@@ -400,9 +400,16 @@ final class NativeAddAccount: NativePage {
 
     private func authenticate() {
         let secret = useSavedPassword ? original?.account.password : password.text
-        let verificationCode = (code.text ?? "").filter { !$0.isWhitespace }
         guard !working, let emailText = email.text?.trimmingCharacters(in: .whitespacesAndNewlines), !emailText.isEmpty,
-              let secret, !secret.isEmpty, !needsCode || !verificationCode.isEmpty else { return }
+              let secret, !secret.isEmpty else { return }
+        var verificationCode = ""
+        if needsCode {
+            guard let digits = ApplePackage.StoreVerificationCode.normalized(code.text ?? "") else {
+                alert("请输入 6 位数字验证码。")
+                return
+            }
+            verificationCode = digits
+        }
         view.endEditing(true)
         setAuthenticationInProgress(true)
         Task { [self] in

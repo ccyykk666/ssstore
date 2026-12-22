@@ -389,6 +389,18 @@ struct DownloadProtocolChecks {
         let error = NSError(domain: secret, code: 403, userInfo: [NSLocalizedDescriptionKey: secret, NSURLErrorKey: secret])
         precondition(!StoreDiagnostics.errorSummary(error).contains(secret))
         precondition(StoreDiagnostics.authenticationErrorSummary(error) == StoreDiagnostics.errorSummary(error))
+        precondition(StoreVerificationCode.normalized(" 012\u{a0}345\n") == "012345")
+        for input in ["", "12345", "1234567", "１２３４５６", "123-456", "12a456"] {
+            precondition(StoreVerificationCode.normalized(input) == nil)
+        }
+        let challenge = ["failureType": "", "customerMessage": "MZFinance.BadLogin.Configurator_message"]
+        precondition(!StoreVerificationCode.rejected(challenge, submitted: false))
+        precondition(StoreVerificationCode.rejected(challenge, submitted: true))
+        precondition(StoreVerificationCode.rejected(["failureType": 5005], submitted: true))
+        precondition(StoreVerificationCode.rejected(["failureType": "5005"], submitted: true))
+        precondition(!StoreVerificationCode.rejected(["failureType": "-5000"], submitted: true))
+        precondition(!StoreVerificationCode.rejected(["passwordToken": "fixture"], submitted: true))
+        precondition(StoreDiagnostics.isInvalidVerificationCode(StoreVerificationCode.Rejected()))
         let badCode = NSError(domain: "fixture", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "authentication failed: invalid or expired 2FA code (failureType: 5005)",
         ])

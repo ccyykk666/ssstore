@@ -182,7 +182,7 @@
 
          let readStoreFrontValue = response.headers["x-set-apple-store-front"].filter { !$0.isEmpty }.compactMap {
              $0.components(separatedBy: "-").first
-@@ -136,21 +222,41 @@
+@@ -136,24 +222,47 @@
              pod = podValue
          }
 
@@ -226,8 +226,14 @@
 +        let trace = traceID.uuidString.prefix(8)
 +        APLogger.info("auth [\(trace)] request=\(requestNumber) plist failureCode=\(failure ?? "none") accountPresent=\(dic["accountInfo"] != nil) tokenPresent=\(dic["passwordToken"] != nil) dialogPresent=\(dic["dialog"] != nil)")
 
++        if StoreVerificationCode.rejected(dic, submitted: !code.isEmpty) {
++            throw StoreVerificationCode.Rejected()
++        }
          if let failureType = dic["failureType"] as? String, failureType.isEmpty, code.isEmpty,
             let customerMessage = dic["customerMessage"] as? String, customerMessage == "MZFinance.BadLogin.Configurator_message"
+         {
+             return .codeRequired
+         }
 --- a/Sources/ApplePackage/Commands/Bag.swift
 +++ b/Sources/ApplePackage/Commands/Bag.swift
 @@ -9,7 +9,7 @@

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(ApplePackage)
+import ApplePackage
+#endif
 
 enum StoreDiagnostics {
     /// NSError userInfo and localized descriptions may contain account names,
@@ -8,7 +11,7 @@ enum StoreDiagnostics {
     }
 
     static func isInvalidVerificationCode(_ error: Error) -> Bool {
-        error.localizedDescription.contains("(failureType: 5005)")
+        error is StoreVerificationCode.Rejected || error.localizedDescription.contains("(failureType: 5005)")
     }
 
     static func authenticationErrorSummary(_ error: Error) -> String {
