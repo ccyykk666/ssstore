@@ -1,5 +1,4 @@
 import UIKit
-import UserNotifications
 import Combine
 import Observation
 import ApplePackage
@@ -23,8 +22,6 @@ final class NativeChoices: NativeSearchPage {
 
 @MainActor
 final class NativeSettings: NativePage, UIDocumentPickerDelegate {
-    private var clearingCache = false
-    private var cacheStatus = ""
     init(_ model: AppModel) { super.init(model, title: "设置") }
     required init?(coder: NSCoder) { fatalError() }
     override func viewWillAppear(_ animated: Bool) {
@@ -50,27 +47,11 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
                     guard let self else { return }; push(NativeManifestService(model))
                 }),
             ]),
-            NativeSection(title: "收藏", rows: [
-                NativeRow(title: "更新通知", toggle: (model.library.notify, { [weak self] enabled in
-                    guard let self else { return }
-                    if !enabled { model.library.notify = false; return }
-                    Task {
-                        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true
-                        self.model.library.notify = granted
-                        if !granted {
-                            self.tableView.reloadData()
-                            self.alert("请在系统设置中允许通知。")
-                        }
-                    }
-                })),
-            ]),
             NativeSection(title: "下载管理", rows: [
-                link("存储空间") { [weak self] in
+                link("存储管理") { [weak self] in
                     guard let self else { return }
-                    push(StorageBreakdown(model, title: "存储空间"))
+                    push(StorageBreakdown(model, title: "存储管理"))
                 },
-                NativeRow(title: clearingCache ? "正在清理缓存…" : (cacheStatus.isEmpty ? "清理缓存" : cacheStatus),
-                    color: .systemBlue, action: clearingCache || working || model.busy ? nil : { [weak self] in self?.clearCache() }),
                 NativeRow(title: "删除全部下载", color: .systemRed, action: { [weak self] in
                     self?.confirm("删除全部下载？") { Downloads.this.removeAll() }
                 }),
@@ -105,10 +86,10 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
                         run { try await self.model.setPairingLoopbackEnabled(enable) }
                     } : nil))
             }
-            let library = model.library
-            rows.append(NativeRow(title: "按需启动", toggle: (library.autoConnect, { library.autoConnect = $0 })))
-            if library.autoConnect {
-                rows.append(NativeRow(title: "空闲后断开", toggle: (library.autoDisconnect, { library.autoDisconnect = $0 })))
+            let settings = model
+            rows.append(NativeRow(title: "按需启动", toggle: (settings.autoConnect, { settings.autoConnect = $0 })))
+            if settings.autoConnect {
+                rows.append(NativeRow(title: "空闲后断开", toggle: (settings.autoDisconnect, { settings.autoDisconnect = $0 })))
             }
             rows.append(NativeRow(title: "配对地址", detail: "\(PairingLoopback.peerAddress):\(PairingLoopback.port)"))
         } else {
@@ -135,22 +116,6 @@ final class NativeSettings: NativePage, UIDocumentPickerDelegate {
             guard let self, let mode = PairingConnection(rawValue: key) else { return }
             run { try await self.model.selectPairingConnection(mode) }
         })
-    }
-    private func clearCache() {
-        guard !working, !model.busy else { return }
-        let startedAt = Date()
-        let ids = Set(Downloads.this.manifests.map(\.id))
-        cacheStatus = ""
-        clearingCache = true
-        run { [self] in
-            defer { clearingCache = false; model.discardMissingInspectionPaths() }
-            do {
-                try await AppCacheCleaner.clear(downloadIDs: ids, startedAt: startedAt)
-                cacheStatus = "缓存已清理"
-            } catch {
-                cacheStatus = "清理失败：\(error.localizedDescription)"
-            }
-        }
     }
 }
 @MainActor

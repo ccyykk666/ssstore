@@ -34,10 +34,10 @@ struct StoreWidget: Widget {
                 }
                 Divider()
                 HStack {
-                    ForEach(["downloads", "favorites", "search"], id: \.self) { path in
+                    ForEach(["downloads", "search"], id: \.self) { path in
                         Link(destination: URL(string: "ssstore://library/" + path)!) {
-                            Label(path == "downloads" ? "下载" : (path == "favorites" ? "收藏" : "搜索"),
-                                  systemImage: path == "downloads" ? "arrow.down.circle" : (path == "favorites" ? "star" : "magnifyingglass"))
+                            Label(path == "downloads" ? "下载" : "搜索",
+                                  systemImage: path == "downloads" ? "arrow.down.circle" : "magnifyingglass")
                                 .frame(maxWidth: .infinity)
                         }
                     }

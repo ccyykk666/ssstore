@@ -248,6 +248,26 @@ final class StorageBreakdown: NativePage {
     private var sizes: [(String, Int64)] = []
     override func viewDidLoad() {
         super.viewDidLoad()
+        run { [self] in await measure() }
+    }
+
+    private func clearCache() {
+        guard !working, !model.busy else { return }
+        let startedAt = Date()
+        let ids = Set(Downloads.this.manifests.map(\.id))
+        run { [self] in
+            do {
+                try await AppCacheCleaner.clear(downloadIDs: ids, startedAt: startedAt)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                alert(error.localizedDescription)
+            }
+            model.discardMissingInspectionPaths()
+            await measure()
+        }
+    }
+
+    private func measure() async {
         let cache = URL.cachesDirectory
         let locations = [
             ("已下载", documentsDirectory.appendingPathComponent("Packages")),
@@ -257,30 +277,31 @@ final class StorageBreakdown: NativePage {
             ("下载临时文件", cache.appendingPathComponent("ssstore-transfers")),
             ("应用本体", Bundle.main.bundleURL),
         ]
-        run { [self] in
-            sizes = await Task.detached(priority: .utility) {
-                locations.map { name, folder in
-                    var size: Int64 = 0
-                    let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
-                    if let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) {
-                        for case let url as URL in files {
-                            if let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true {
-                                size += Int64(values.fileSize ?? 0)
-                            }
+        sizes = await Task.detached(priority: .utility) {
+            locations.map { name, folder in
+                var size: Int64 = 0
+                let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+                if let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) {
+                    for case let url as URL in files {
+                        if let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true {
+                            size += Int64(values.fileSize ?? 0)
                         }
                     }
-                    return (name, size)
                 }
-            }.value
-        }
+                return (name, size)
+            }
+        }.value
     }
+
     override func rows() -> [NativeSection] {
-        if working { return [.loading(.line, label: "统计存储空间")] }
+        if working && sizes.isEmpty { return [.loading(.line, label: "统计存储空间")] }
         return [NativeSection(rows: sizes.map { name, size in
             NativeRow(title: name, badge: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
         }), NativeSection(rows: [link("安装包管理") { [weak self] in
             guard let self else { return }
             push(PackageLibrary(model, title: "安装包管理"))
-        }])]
+        }, NativeRow(title: working ? "正在清理缓存…" : "清理缓存",
+                     color: working || model.busy ? .secondaryLabel : .systemBlue,
+                     action: working || model.busy ? nil : { [weak self] in self?.clearCache() })])]
     }
 }

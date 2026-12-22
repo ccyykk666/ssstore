@@ -1,12 +1,10 @@
 import UIKit
-import UserNotifications
 import UpdateCore
 
 @main
 final class SSStoreApplication: AppDelegate {
     override func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         StoreRuntime.prepare()
-        UNUserNotificationCenter.current().delegate = FavoriteNotifications.shared
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
     }
 
@@ -50,21 +48,4 @@ final class SSStoreSceneDelegate: UIResponder, UIWindowSceneDelegate {
         (window?.rootViewController as? NativeTabs)?.model.resumeInstallRefreshes()
     }
     func sceneDidEnterBackground(_ scene: UIScene) { StoreRuntime.releaseTransientMemory() }
-}
-
-private final class FavoriteNotifications: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = FavoriteNotifications()
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler(notification.request.content.categoryIdentifier == "favorite-update" ? [.banner, .list] : [])
-    }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                withCompletionHandler completionHandler: @escaping () -> Void) {
-        guard response.notification.request.content.categoryIdentifier == "favorite-update" else { completionHandler(); return }
-        DispatchQueue.main.async {
-            let scene = UIApplication.shared.connectedScenes.compactMap { $0.delegate as? SSStoreSceneDelegate }.first
-            (scene?.window?.rootViewController as? NativeTabs)?.navigate(.favorites)
-            completionHandler()
-        }
-    }
 }

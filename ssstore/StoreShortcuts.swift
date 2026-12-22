@@ -2,11 +2,11 @@ import AppIntents
 import UIKit
 
 enum StoreDestination: String, AppEnum {
-    case refresh, updates, downloads, search, favorites, changes
+    case refresh, updates, downloads, search
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "操作"
     static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
         .refresh: "刷新应用", .updates: "可更新", .downloads: "下载",
-        .search: "搜索", .favorites: "收藏", .changes: "更新记录",
+        .search: "搜索",
     ]
 }
 
@@ -42,7 +42,7 @@ extension NativeTabs {
         let index: Int
         switch target {
         case .downloads: index = 2
-        case .search, .favorites: index = 3
+        case .search: index = 3
         default: index = 0
         }
         guard let nav = viewControllers?[index] as? UINavigationController else { return }
@@ -51,8 +51,6 @@ extension NativeTabs {
         switch target {
         case .updates: apps.showApplications(.updates)
         case .refresh: Task { await model.refreshApps() }
-        case .favorites: nav.pushViewController(FavoriteList(model, title: "我的收藏"), animated: false)
-        case .changes: nav.pushViewController(ChangeList(model, title: "更新记录"), animated: false)
         case .search:
             if let bundleID, !bundleID.isEmpty {
                 nav.pushViewController(NativeSharedProduct(model, bundleID: bundleID, country: store.region), animated: false)

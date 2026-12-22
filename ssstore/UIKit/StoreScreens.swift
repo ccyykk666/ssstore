@@ -73,14 +73,6 @@ final class NativeProduct: NativePage {
         let accounts = AppStore.this.eligibleAccounts(for: region)
         if !accounts.contains(where: { $0.id == accountID }) { accountID = accounts.first?.id }
         let app = package.software
-        let favorite = StoreFavorite(region: region, bundle: app.bundleID, name: app.name, artwork: app.artworkUrl, version: app.version)
-        let library = model.library
-        let saved = library.favorites.contains { $0.id == favorite.id }
-        let star = UIBarButtonItem(image: UIImage(systemName: saved ? "star.fill" : "star"), primaryAction: UIAction(title: saved ? "取消收藏" : "收藏") { _ in
-            if saved { library.favorites.removeAll { $0.id == favorite.id } }
-            else if !library.favorites.contains(where: { $0.id == favorite.id }) { library.favorites.insert(favorite, at: 0) }
-        })
-        navigationItem.rightBarButtonItem = star
         let descriptionRow = NativeRow(title: app.description, isDescription: true)
         var header = [NativeRow(title: app.name, detail: app.sellerName, icon: URL(string: app.artworkUrl), badge: app.formattedPrice ?? "—", productHeader: true), descriptionRow]
         header.append(link("版本 \(app.version)") { [weak self] in guard let self else { return }; push(NativeHistory(model, archive: AppPackageArchive(accountID: accountID, region: region, package: package))) })
@@ -288,9 +280,6 @@ final class NativeAccountDetail: NativePage {
                 let page = AccountDownloads(model, title: "下载记录")
                 page.accountID = id
                 push(page)
-            },
-            link("Apple 购买记录") {
-                UIApplication.shared.open(URL(string: "https://reportaproblem.apple.com/")!)
             },
             NativeRow(title: "Directory Services ID", detail: user.account.directoryServicesIdentifier),
             NativeRow(title: "密码令牌", detail: "••••••••"),
@@ -795,5 +784,29 @@ final class NativeCompatibleInstall: NativePage {
             awaitingSystem = false
             backgroundExecution.finish(success: false)
         }
+    }
+}
+
+@MainActor
+final class AccountDownloads: NativeSearchPage {
+    var accountID = ""
+    private var onlyUninstalled = false
+    override func rows() -> [NativeSection] {
+        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: onlyUninstalled ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"), primaryAction: UIAction(title: "仅显示未安装") { [weak self] _ in
+            self?.onlyUninstalled.toggle()
+            self?.reload()
+        })
+        let installed = Set(model.records.map(\.id)).union(model.ignoredApps.bundleIDs)
+        let items = Downloads.this.manifests.filter {
+            let app = $0.package.software
+            return $0.account.id == accountID && (!onlyUninstalled || !installed.contains(app.bundleID)) &&
+                (query.isEmpty || app.name.localizedCaseInsensitiveContains(query) || app.bundleID.localizedCaseInsensitiveContains(query))
+        }.sorted { $0.creation > $1.creation }
+        contentUnavailableConfiguration = items.isEmpty ? UIContentUnavailableConfiguration.emptyState("暂无下载记录", symbol: "arrow.down.circle") : nil
+        return [NativeSection(rows: items.map { item in
+            NativeRow(title: item.package.software.name, detail: item.state.status.title, icon: URL(string: item.package.software.artworkUrl),
+                      action: { [weak self] in guard let self else { return }; push(NativePackage(model, package: item)) },
+                      badge: item.package.software.version, compact: true)
+        })]
     }
 }
