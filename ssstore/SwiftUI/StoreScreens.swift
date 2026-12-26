@@ -114,7 +114,6 @@ final class NativeHistory: NativePage {
         var rows: [NativeRow] = []
         if let error = archive.error { rows.append(NativeRow(title: error, color: .systemOrange)) }
         let metadata = archive.historyMetadata
-        let icons = archive.localVersionIcons(model)
         for key in archive.versionIdentifiers {
             if let package = archive.package(for: key) {
                 rows.append(NativeRow(title: package.software.version, color: .systemBlue, action: { [weak self] in
@@ -126,7 +125,6 @@ final class NativeHistory: NativePage {
             } else {
                 rows.append(NativeRow(title: key, detail: archive.metadataErrors[key] ?? "点按加载", action: { [weak self] in self?.archive.populateVersionItem(for: key, retry: true) }))
             }
-            rows[rows.count - 1].icon = icons[key] ?? metadata[key]?.artworkURL
             rows[rows.count - 1].displayKey = key
             rows[rows.count - 1].onDisplay = { [weak self] in self?.archive.populateVersionItem(for: key) }
         }
@@ -173,8 +171,7 @@ private final class NativeHistoryVersion: NativePage {
             notes = NativeSection(title: "新功能", rows: [NativeRow(title: "暂无更新日志")])
         }
         let local = model.records.first { $0.id == package.id }?.installed
-        let icon = archive.localVersionIcons(model)[versionID] ?? archive.historyMetadata[versionID]?.artworkURL
-        var comparison = [NativeRow(title: "所选版本", detail: package.software.version, icon: icon)]
+        var comparison = [NativeRow(title: "所选版本", detail: package.software.version)]
         if let version = local?.version { comparison.insert(NativeRow(title: "本机版本", detail: version), at: 0) }
         comparison.append(NativeRow(title: "商店版本", detail: archive.package.software.version))
         if let date = archive.historyMetadata[versionID]?.releaseDate {

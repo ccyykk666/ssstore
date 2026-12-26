@@ -94,12 +94,10 @@ enum StoreHistorySupport {
         let displayVersion: String
         let releaseDate: Date?
         let releaseNotes: String?
-        let artworkURL: URL?
         private let dateSource: String?
         var version: String { displayVersion }
 
-        init(version: String, catalogDate: Date? = nil, releaseNotes: String? = nil, artworkURL: URL? = nil) {
-            self.artworkURL = artworkURL
+        init(version: String, catalogDate: Date? = nil, releaseNotes: String? = nil) {
             displayVersion = version
             releaseDate = catalogDate
             self.releaseNotes = releaseNotes.flatMap {
@@ -111,15 +109,14 @@ enum StoreHistorySupport {
         func fillingMissingFields(from fallback: Metadata?) -> Metadata {
             guard let fallback, fallback.displayVersion == displayVersion else { return self }
             return Metadata(version: displayVersion, catalogDate: releaseDate ?? fallback.releaseDate,
-                            releaseNotes: releaseNotes ?? fallback.releaseNotes, artworkURL: artworkURL ?? fallback.artworkURL)
+                            releaseNotes: releaseNotes ?? fallback.releaseNotes)
         }
 
-        private enum CodingKeys: String, CodingKey { case displayVersion, releaseDate, releaseNotes, dateSource, artworkURL }
+        private enum CodingKeys: String, CodingKey { case displayVersion, releaseDate, releaseNotes, dateSource }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             displayVersion = try values.decode(String.self, forKey: .displayVersion)
             releaseNotes = try values.decodeIfPresent(String.self, forKey: .releaseNotes)
-            artworkURL = StoreHistorySupport.artworkURL(try values.decodeIfPresent(URL.self, forKey: .artworkURL)?.absoluteString)
             dateSource = try values.decodeIfPresent(String.self, forKey: .dateSource)
             // Older caches used the download reply's app-level releaseDate.
             // Preserve version labels, but never display that date as a build date.
@@ -148,37 +145,12 @@ enum StoreHistorySupport {
         return value
     }
 
-    // Artwork is optional and belongs to an external version ID, never just a display label.
-    static func artworkURL(_ template: String?) -> URL? {
-        guard let template, template.utf8.count <= 2048 else { return nil }
-        let path = template.replacingOccurrences(of: "{w}", with: "160")
-            .replacingOccurrences(of: "{h}", with: "160")
-            .replacingOccurrences(of: "{c}", with: "bb")
-            .replacingOccurrences(of: "{f}", with: "png")
-        guard !path.contains("{"), let url = URL(string: path), url.scheme == "https",
-              url.host?.lowercased().hasSuffix(".mzstatic.com") == true,
-              url.user == nil, url.password == nil, url.port == nil,
-              url.query == nil, url.fragment == nil else { return nil }
-        return url
-    }
-
-    private static func artwork(in fields: [String: Any]) -> URL? {
-        let nested = fields["artwork"] as? [String: Any]
-        if let url = artworkURL(nested?["url"] as? String) { return url }
-        for key in ["artworkURL", "artworkUrl512", "artworkUrl100", "artworkUrl"] {
-            if let url = artworkURL(fields[key] as? String) { return url }
-        }
-        return nil
-    }
-
-    static func details(_ metadata: [String: Any], versionID: String? = nil) throws -> Metadata {
+    static func details(_ metadata: [String: Any]) throws -> Metadata {
         guard let version = metadata["bundleShortVersionString"] as? String, !version.isEmpty
         else { throw StoreDownloadError.invalidPackage }
         // This API's releaseDate can refer to the app's first release, even when
         // externalVersionId is pinned. It is not a historical-version date.
-        let returned = StoreProtocol.string(metadata["softwareVersionExternalIdentifier"])
-        let icon = !returned.isEmpty && returned == versionID ? artwork(in: metadata) : nil
-        return Metadata(version: version, artworkURL: icon)
+        return Metadata(version: version)
     }
 
     static func catalogIndex(_ data: Data, appID: Int64, bundleID: String, platform: String) throws -> Index {
@@ -204,10 +176,7 @@ enum StoreHistorySupport {
                   let version = row["versionDisplay"] as? String, !version.isEmpty else { continue }
             let timestamp = (row["releaseTimestamp"] as? String).flatMap(date)
                 ?? (row["releaseDate"] as? String).flatMap(date)
-            let current = StoreProtocol.string(details["externalVersionId"])
-            let icon = artwork(in: row) ?? (id == current ? artwork(in: details) : nil)
-            let metadata = Metadata(version: version, catalogDate: timestamp,
-                                    releaseNotes: row["releaseNotes"] as? String, artworkURL: icon)
+            let metadata = Metadata(version: version, catalogDate: timestamp, releaseNotes: row["releaseNotes"] as? String)
             if let previous = known[id] {
                 guard previous == metadata else { throw StoreDownloadError.invalidPackage }
                 continue
@@ -269,7 +238,7 @@ enum StoreHistorySupport {
         guard !identifiers.isEmpty else { throw StoreDownloadError.noVersions }
         let returned = StoreProtocol.string(metadata["softwareVersionExternalIdentifier"])
         var known: [String: Metadata] = [:]
-        if identifiers.contains(returned), let details = try? details(metadata, versionID: returned) { known[returned] = details }
+        if identifiers.contains(returned), let details = try? details(metadata) { known[returned] = details }
         return Index(identifiers: identifiers, metadata: known)
     }
 

@@ -122,11 +122,14 @@ enum HistorySupportChecks {
         let migrated = try JSONDecoder().decode(StoreHistorySupport.Metadata.self, from: legacy)
         precondition(migrated.displayVersion == "9.04.66" && migrated.releaseDate == nil && migrated.releaseNotes == nil)
 
+        let previousRelease = Data(#"{"displayVersion":"9.04.66","releaseNotes":"Fixes","artworkURL":"https://is1.mzstatic.com/old.png"}"#.utf8)
+        let restored = try JSONDecoder().decode(StoreHistorySupport.Metadata.self, from: previousRelease)
+        precondition(restored.displayVersion == "9.04.66" && restored.releaseNotes == "Fixes")
+
         let versions: [[String: Any]] = [
             ["externalVersionId": 893919123, "versionDisplay": "9.04.70",
              "releaseDate": "2026-10-27", "releaseTimestamp": "2026-10-27T11:28:26Z"],
             ["externalVersionId": 893599338, "versionDisplay": "9.04.66",
-             "artwork": ["url": "https://is1-ssl.mzstatic.com/old/{w}x{h}{c}.{f}"],
              "releaseDate": "2026-10-22", "releaseTimestamp": "2026-10-22T02:27:46Z",
              "releaseNotes": "这一版本的更新说明\n第二行"],
             ["externalVersionId": 893256306, "versionDisplay": "9.04.65",
@@ -140,22 +143,11 @@ enum HistorySupportChecks {
             try JSONSerialization.data(withJSONObject: ["data": [
                 ["id": id, "type": "apps", "attributes": [
                     "deviceFamilies": families, "platformAttributes": [
-                        platformKey: ["bundleId": bundle, "versionHistory": rows ?? versions,
-                                      "externalVersionId": 893919123, "artwork": ["url": "https://is1-ssl.mzstatic.com/current.png"]]]]]]])
+                        platformKey: ["bundleId": bundle, "versionHistory": rows ?? versions]]]]]])
         }
         let catalog = try StoreHistorySupport.catalogIndex(catalogData(), appID: 458318329,
             bundleID: "com.tencent.live4iphone", platform: "iphone")
         precondition(catalog.identifiers == ["893919123", "893599338", "893256306", "892756980"])
-        precondition(catalog.metadata["893599338"]?.artworkURL?.absoluteString == "https://is1-ssl.mzstatic.com/old/160x160bb.png")
-        precondition(catalog.metadata["893919123"]?.artworkURL?.lastPathComponent == "current.png")
-        precondition(catalog.metadata["893256306"]?.artworkURL == nil)
-        precondition(StoreHistorySupport.artworkURL("https://mzstatic.com.example.org/icon") == nil)
-        precondition(StoreHistorySupport.artworkURL("https://is1.mzstatic.com/icon?token=private") == nil)
-        let versionFields: [String: Any] = ["softwareVersionExternalIdentifier": 123,
-            "bundleShortVersionString": "1", "artworkURL": "https://is1.mzstatic.com/pinned.png"]
-        let pinned = try StoreHistorySupport.details(versionFields, versionID: "123")
-        let mismatch = try StoreHistorySupport.details(versionFields, versionID: "124")
-        precondition(pinned.artworkURL != nil && mismatch.artworkURL == nil)
         precondition(catalog.metadata["893599338"]?.displayVersion == "9.04.66")
         precondition(catalog.metadata["893599338"]?.releaseDate == StoreHistorySupport.date("2026-10-22T02:27:46Z"))
         precondition(catalog.metadata["893599338"]?.releaseNotes == "这一版本的更新说明\n第二行")

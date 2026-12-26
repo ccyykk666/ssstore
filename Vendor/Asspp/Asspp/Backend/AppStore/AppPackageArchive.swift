@@ -68,7 +68,6 @@ class AppPackageArchive {
         guard let metadata = versionItems[externalVersion] else { return nil }
         var pkg = package
         pkg.software.version = metadata.displayVersion
-        if let artwork = metadata.artworkURL { pkg.software.artworkUrl = artwork.absoluteString }
         pkg.externalVersionID = externalVersion
         return pkg
     }
