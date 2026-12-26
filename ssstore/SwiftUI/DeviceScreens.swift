@@ -120,8 +120,6 @@ final class NativeIgnored: NativePage {
     private var ids: [String] = []
     private var refreshedInventory = false
     init(_ model: AppModel) { super.init(model, title: "已忽略应用") }
-    override func prepare() {
-    }
     override func appeared() {
         if !refreshedInventory { refreshInventory() }
     }

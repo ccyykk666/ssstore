@@ -19,7 +19,7 @@ struct OpenStoreAction: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         for _ in 0..<30 {
-            if let tabs = UIApplication.shared.connectedScenes.compactMap({ ($0.delegate as? SSStoreSceneDelegate)?.tabs }).first {
+            if let tabs = NativeTabs.current {
                 tabs.navigate(destination, bundleID: bundleID)
                 return .result()
             }

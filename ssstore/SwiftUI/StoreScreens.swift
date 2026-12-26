@@ -125,6 +125,7 @@ final class NativeHistory: NativePage {
             } else {
                 rows.append(NativeRow(title: key, detail: archive.metadataErrors[key] ?? "点按加载", action: { [weak self] in self?.archive.populateVersionItem(for: key, retry: true) }))
             }
+            rows[rows.count - 1].displayKey = key
             rows[rows.count - 1].onDisplay = { [weak self] in self?.archive.populateVersionItem(for: key) }
         }
         rows += archive.publicVersions.map { entry in

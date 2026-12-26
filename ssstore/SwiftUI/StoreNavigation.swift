@@ -45,16 +45,16 @@ struct RefreshControl: View {
             tap += 1
             action()
         } label: {
-            TimelineView(.animation(paused: !refreshing || reduceMotion)) { context in
+            TimelineView(.animation(paused: start == nil || reduceMotion)) { context in
                 Image(systemName: check ? "checkmark" : "arrow.triangle.2.circlepath")
                     .font(.title2.weight(.medium))
                     .contentTransition(.symbolEffect(.replace))
-                    .rotationEffect(.degrees(check ? 0 : refreshing ? angle(context.date) : settledAngle))
+                    .rotationEffect(.degrees(check ? 0 : start != nil ? angle(context.date) : settledAngle))
                     .frame(width: 52, height: 52)
             }
         }
-        .buttonBorderShape(.circle)
-        .tint(.blue)
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
         .disabled(disabled && !refreshing)
         .sensoryFeedback(.impact(weight: .light), trigger: tap)
         .accessibilityLabel(refreshing ? "正在刷新应用" : check ? "刷新完成" : "刷新应用")
@@ -62,8 +62,8 @@ struct RefreshControl: View {
 
     var body: some View {
         Group {
-            if #available(iOS 26, *) { button.buttonStyle(.glassProminent) }
-            else { button.buttonStyle(.borderedProminent) }
+            if #available(iOS 26, *) { button.glassEffect(.regular.tint(.blue).interactive(), in: .circle) }
+            else { button.background(.blue, in: Circle()) }
         }
         .task(id: refreshing) {
             if refreshing {

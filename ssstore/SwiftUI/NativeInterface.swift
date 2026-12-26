@@ -2,12 +2,9 @@ import UIKit
 import SwiftUI
 import Combine
 import Observation
-import ApplePackage
 import UpdateCore
 import Kingfisher
 import QuickLook
-import UniformTypeIdentifiers
-import ZIPFoundation
 
 @MainActor
 struct NativeRow {
@@ -34,6 +31,7 @@ struct NativeRow {
     }
 
     var onDisplay: (() -> Void)?
+    var displayKey: String?
 }
 
 private struct NativeMetrics: View {
@@ -272,7 +270,7 @@ private struct PresenterAnchor: UIViewRepresentable {
         page.anchor = anchor
         return anchor
     }
-    func updateUIView(_ uiView: UIView, context: Context) {}
+    func updateUIView(_ uiView: UIView, context: Context) { page.anchor = uiView }
 }
 
 private struct ToolButton: View {
@@ -316,10 +314,10 @@ struct StoreScreen: View {
             .navigationBarTitleDisplayMode(root && !isSheet ? .large : .inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    ForEach(page.leading.indices, id: \.self) { ToolButton(item: page.leading[$0]) }
+                    ForEach(Array(page.leading.enumerated()), id: \.offset) { _, item in ToolButton(item: item) }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    ForEach(page.trailing.indices, id: \.self) { ToolButton(item: page.trailing[$0]) }
+                    ForEach(Array(page.trailing.enumerated()), id: \.offset) { _, item in ToolButton(item: item) }
                     if isSheet && root && !(page is NativeAddAccount) {
                         Button("完成") { dismiss() }.disabled(page.working)
                     }
@@ -355,8 +353,7 @@ struct StoreScreen: View {
     private var list: some View {
         GeometryReader { proxy in
             List {
-                ForEach(page.sections.indices, id: \.self) { i in
-                    let group = page.sections[i]
+                ForEach(Array(page.sections.enumerated()), id: \.offset) { _, group in
                     Section {
                         ForEach(group.rows.indices, id: \.self) { j in
                             StoreRow(row: group.rows[j])
@@ -419,7 +416,7 @@ private struct StoreIcon: View {
     let side: CGFloat
     @Environment(\.displayScale) private var scale
     private var source: Kingfisher.Source {
-        url.isFileURL ? .provider(LocalFileImageDataProvider(fileURL: url)) : .network(ImageResource(downloadURL: url))
+        url.isFileURL ? .provider(LocalFileImageDataProvider(fileURL: url)) : .network(KF.ImageResource(downloadURL: url))
     }
     var body: some View {
         KFImage.source(source)
@@ -448,7 +445,7 @@ private struct StoreRow: View {
                         .tint(row.deleteTitle == "恢复" ? .green : .red)
                 }
             }
-            .onAppear { row.onDisplay?() }
+            .onChange(of: row.displayKey, initial: true) { _, _ in row.onDisplay?() }
     }
     private var background: some View {
         ZStack(alignment: .leading) {
@@ -468,7 +465,7 @@ private struct StoreRow: View {
         } else if row.isDescription {
             ProductDescription(text: row.title).id(row.title)
         } else if let toggle = row.toggle {
-            Toggle(row.title, isOn: Binding(get: { toggle.value }, set: toggle.change))
+            Toggle(row.title, isOn: Binding(get: { toggle.value }, set: { toggle.change($0) }))
         } else if let action = row.action {
             Button(action: action) { label }.buttonStyle(.plain)
         } else { label.textSelection(.enabled) }

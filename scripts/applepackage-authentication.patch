@@ -280,10 +280,25 @@
              let body = try payload.map {
                  try PropertyListSerialization.data(fromPropertyList: ["sign-sap-setup-buffer": $0], format: .xml, options: 0)
              }
-@@ -16,6 +19,9 @@
+@@ -16,6 +19,22 @@
              )
-             let accumulator = ResponseAccumulator(request: request, maxBodySize: 2 * 1024 * 1024)
-             let response = try await client.execute(request: request, delegate: accumulator).futureResult.get()
+-            let accumulator = ResponseAccumulator(request: request, maxBodySize: 2 * 1024 * 1024)
+-            let response = try await client.execute(request: request, delegate: accumulator).futureResult.get()
++            // Bound the complete exchange, including any transient certificate retry.
++            let expiry = ProcessInfo.processInfo.systemUptime + 30
++            func send() async throws -> HTTPClient.Response {
++                try Task.checkCancellation()
++                let accumulator = ResponseAccumulator(request: request, maxBodySize: 2 * 1024 * 1024)
++                let remaining = Int64(max(0, expiry - ProcessInfo.processInfo.systemUptime) * 1000)
++                return try await client.execute(request: request, delegate: accumulator, deadline: .now() + .milliseconds(remaining)).futureResult.get()
++            }
++            var response = try await send()
++            if body == nil, [502, 503, 504].contains(response.status.code),
++               response.headers["retry-after"].isEmpty, expiry - ProcessInfo.processInfo.systemUptime > 1 {
++                if let trace { APLogger.info("auth [\(trace)] retry SAP certificate HTTP=\(response.status.code)") }
++                try await Task.sleep(nanoseconds: 500_000_000)
++                response = try await send()
++            }
 +            if let trace {
 +                APLogger.info("auth [\(trace)] SAP response route=\(url) HTTP=\(response.status.code) bodyBytes=\(response.body?.readableBytes ?? 0) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))")
 +            }

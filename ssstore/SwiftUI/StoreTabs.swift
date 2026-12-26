@@ -3,6 +3,7 @@ import UpdateCore
 
 @MainActor
 final class NativeTabs: ObservableObject {
+    static weak var current: NativeTabs?
     let model: AppModel
     let apps: NativeApps
     let store: NativeStoreSearch

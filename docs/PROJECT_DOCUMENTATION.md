@@ -38,9 +38,9 @@ iOS 26 及以上的用户发起下载通过 `DownloadBackgroundExecution` 接入
 
 应用图标使用 `ssstore/Resources/AppIcon.icon`，在 Icon Composer 中编辑。星环使用一条连续的闭合路径，两个端点沿猫咪轮廓收口，避免系统为分段的星环添加独立的玻璃边缘。浅色、深色和着色分别配置填充，透明外观由系统生成。Xcode 编译时为旧系统生成扁平图标。
 
-ssstore 是面向 iPhone 和 iPad 的应用清单、版本查询、商店下载管理和配对设备数据查看工具。最低部署版本为 iOS 17。当前导航与列表由 UIKit 实现，首页统计通过 UIHostingConfiguration 使用 SwiftUI 原生数字过渡，业务逻辑复用 `AppModel`、`UpdateCore`、Asspp 和设备桥接。
+ssstore 是面向 iPhone 和 iPad 的应用清单、版本查询、商店下载管理和配对设备数据查看工具。最低部署版本为 iOS 17。主应用、分享扩展和小组件使用 SwiftUI，首页统计使用原生数字过渡，业务逻辑复用 `AppModel`、`UpdateCore`、Asspp 和设备桥接。
 
-列表与商品页文字按可用宽度换行，行高由内容决定；紧凑列表使用统一图标与字号，不限制长名称为单行。首页统计根据实际可用空间切换为一排、两列或单列，并响应系统文字大小；添加账户弹窗按表单实际高度调整，可继续展开。
+列表与商品页文字按可用宽度换行，行高由内容决定；紧凑列表使用统一图标与字号，不限制长名称为单行。首页统计根据实际可用空间切换为一排、两列或单列，并响应系统文字大小；添加账户弹窗使用系统中等和大尺寸，可继续展开。
 
 本机清单读取、商店查询、账户登录、购买许可、下载以及设备安装是不同操作。读取应用不会自动登录商店账户、购买许可或安装应用。下载和安装须由用户明确发起。
 
@@ -106,11 +106,11 @@ ssstore 是面向 iPhone 和 iPad 的应用清单、版本查询、商店下载�
 
 | 路径 | 内容 |
 | --- | --- |
-| `ssstore/SSStoreApp.swift` | UIKit 应用入口、场景与窗口生命周期 |
-| `ssstore/UIKit/NativeInterface.swift` | 原生 tab、导航、通用表格页、搜索控制器、弹窗、分享和预览 |
-| `ssstore/UIKit/ApplicationScreens.swift` | 应用清单、筛选、详情及商店搜索 |
-| `ssstore/UIKit/StoreScreens.swift` | 商品、版本历史、账户、下载和软件包安装页面 |
-| `ssstore/UIKit/DeviceScreens.swift` | 设置、配对、设备只读检查器、日志及文件浏览 |
+| `ssstore/SSStoreApp.swift` | SwiftUI 应用入口、链接路由与窗口生命周期 |
+| `ssstore/SwiftUI/NativeInterface.swift` | SwiftUI 通用页面、列表、搜索、弹窗与系统服务桥接 |
+| `ssstore/SwiftUI/ApplicationScreens.swift` | 应用清单、筛选、详情及商店搜索 |
+| `ssstore/SwiftUI/StoreScreens.swift` | 商品、版本历史、账户、下载和软件包安装页面 |
+| `ssstore/SwiftUI/DeviceScreens.swift` | 设置、配对、设备只读检查器、日志及文件浏览 |
 | `ssstore/AppModel.swift` | 应用清单生命周期、版本比较调度、偏好和本地状态 |
 | `ssstore/OnDevicePairingController.swift` | iOS Remote Pairing 原生配对桥接 |
 | `ssstore/KBSyncGenerator.swift` | 本机 WebKit 中运行的 kbsync 准备与调用 |
@@ -126,9 +126,9 @@ ssstore 是面向 iPhone 和 iPad 的应用清单、版本查询、商店下载�
 | `THIRD_PARTY_NOTICES.md` | 第三方来源、版本和当前许可/再分发说明 |
 | `.github/workflows/build-ios.yml` | Xcode 构建、相关检查选择和 IPA artifact 上传 |
 
-### UIKit 页面结构
+### SwiftUI 页面结构
 
-`NativeTabs` 为每个 tab 持有独立 `UINavigationController`，共同使用一个 `AppModel`。列表页面按需将模型投影为 `NativeSection`/`NativeRow`。`NativeSearchPage` 通过持久 `UISearchController` 管理搜索输入，处理 tab 再次选择、文本焦点、取消和搜索任务过期。本项目已移除废弃的 SwiftUI 页面与桥接文件；历史实现可从 Git 历史查看。Vendor 中的上游界面目录及入口仍从应用 target 排除，导航与列表采用 UIKit，首页数字统计嵌入 SwiftUI 视图。
+`StoreTabs` 为应用、数据、下载和搜索分别保留独立的 `NavigationStack`，共用一个 `AppModel`。`StoreScreen` 用 `List` 展示页面模型产生的分组和行，用 `searchable` 管理搜索。账户、安装进度、日志和文件内容有独立视图。系统选取器、Quick Look、分享面板和下载后台任务通过 UIKit 接入。分享扩展由系统加载宿主控制器，内容使用 SwiftUI。旧版 UIKit 迁移说明仅供历史对照。
 
 ### 状态与存储
 
