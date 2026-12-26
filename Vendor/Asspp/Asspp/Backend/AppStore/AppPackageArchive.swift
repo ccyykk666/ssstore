@@ -68,6 +68,7 @@ class AppPackageArchive {
         guard let metadata = versionItems[externalVersion] else { return nil }
         var pkg = package
         pkg.software.version = metadata.displayVersion
+        if let artwork = metadata.artworkURL { pkg.software.artworkUrl = artwork.absoluteString }
         pkg.externalVersionID = externalVersion
         return pkg
     }
@@ -218,7 +219,9 @@ class AppPackageArchive {
         let valid = Set(complete)
         var retained = versionItems
         for key in Array(retained.keys) where !valid.contains(key) { retained.removeValue(forKey: key) }
-        for (key, value) in index.metadata where valid.contains(key) && retained[key] == nil { retained[key] = value }
+        for (key, value) in index.metadata where valid.contains(key) {
+            retained[key] = retained[key]?.fillingMissingFields(from: value) ?? value
+        }
         let recent = versionIdentifiers.filter { valid.contains($0) && retained[$0]?.releaseDate != nil }
         versionItems = retained
         versionIdentifiers = StoreHistorySupport.uniqueIdentifiers(recent + complete)

@@ -40,13 +40,12 @@ final class AppModel: ObservableObject {
     private let inspectionReceiptsURL: URL
     let pairingController = OnDevicePairingController()
     @Published var autoConnect = UserDefaults.standard.bool(forKey: "automaticLoopback") {
-        didSet { UserDefaults.standard.set(autoConnect, forKey: "automaticLoopback") }
+        didSet { UserDefaults.standard.set(autoConnect, forKey: "automaticLoopback"); scheduleLoopbackStop() }
     }
     @Published var autoDisconnect = UserDefaults.standard.bool(forKey: "automaticDisconnect") {
-        didSet { UserDefaults.standard.set(autoDisconnect, forKey: "automaticDisconnect") }
+        didSet { UserDefaults.standard.set(autoDisconnect, forKey: "automaticDisconnect"); scheduleLoopbackStop() }
     }
     private var automaticStop: Task<Void, Never>?
-    private var startedLoopback = false
     let pairingLoopback = PairingLoopbackController()
 
     init() {
@@ -104,12 +103,16 @@ final class AppModel: ObservableObject {
     var canChangePairingConnection: Bool { !busy && !pairingController.isActive }
 
     private func scheduleLoopbackStop() {
-        guard startedLoopback, autoConnect, autoDisconnect else { return }
         automaticStop?.cancel()
+        automaticStop = nil
+        guard let session = pairingLoopback.automaticConnectionDate,
+              autoConnect, autoDisconnect, pairingConnection == .builtIn else { return }
         automaticStop = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
-            guard let self, !busy, !pairingController.isActive, startedLoopback,
+            guard let self, canChangePairingConnection,
+                  pairingLoopback.automaticConnectionDate == session,
                   autoConnect, autoDisconnect, pairingConnection == .builtIn else { return }
+            automaticStop = nil
             do { try await setPairingLoopbackEnabled(false) }
             catch { message = error.localizedDescription }
         }
@@ -119,7 +122,6 @@ final class AppModel: ObservableObject {
         guard canChangePairingConnection, connection != pairingConnection else { return }
         busy = true
         defer { busy = false }
-        startedLoopback = false
         switch connection {
         case .thirdParty: try await pairingLoopback.disconnect()
         case .builtIn: await pairingLoopback.refreshStatus()
@@ -131,22 +133,15 @@ final class AppModel: ObservableObject {
         guard pairingConnection == .builtIn, canChangePairingConnection else { return }
         busy = true
         defer { busy = false }
-        startedLoopback = false
         if !enabled { try await pairingLoopback.disconnect() }
-        else if pairingLoopback.canStart { try await pairingLoopback.connect() }
+        else { try await pairingLoopback.connect() }
     }
 
-    private func pairingEndpoint() async throws -> (address: String, port: UInt16) {
+    private func pairingEndpoint(forVerification: Bool = false) async throws -> (address: String, port: UInt16) {
         if pairingConnection == .builtIn {
             automaticStop?.cancel()
-            if autoConnect {
-                await pairingLoopback.refreshStatus()
-                if pairingLoopback.canStart {
-                    try await pairingLoopback.connect()
-                    startedLoopback = true
-                }
-            }
-            try await pairingLoopback.requireConnection()
+            // Delayed installation checks must not displace a VPN the user switched back to.
+            try await pairingLoopback.requireConnection(allowStart: autoConnect && !forVerification)
             return (PairingLoopback.peerAddress, PairingLoopback.port)
         }
         guard let number = UInt16(port), number > 0 else {
@@ -417,7 +412,7 @@ final class AppModel: ObservableObject {
                 for (bundleID, refresh) in pendingInstallRefreshes {
                     guard !busy, UIApplication.shared.applicationState == .active else { break }
                     busy = true
-                    let updated = await readInstalledApp(bundleID, matching: refresh)
+                    let updated = await readInstalledApp(bundleID, matching: refresh, delayed: true)
                     busy = false
                     if updated, pendingInstallRefreshes[bundleID]?.id == refresh.id {
                         pendingInstallRefreshes.removeValue(forKey: bundleID)
@@ -427,11 +422,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func readInstalledApp(_ bundleID: String, matching refresh: InstallRefresh) async -> Bool {
+    private func readInstalledApp(_ bundleID: String, matching refresh: InstallRefresh, delayed: Bool = false) async -> Bool {
         let path = pairingURL.path
         let iconsPath = iconsDirectory.path
         do {
-            let (address, number) = try await pairingEndpoint()
+            let (address, number) = try await pairingEndpoint(forVerification: delayed)
             let data = try await runDeviceOperation {
                 try DeviceScanner.scan(pairingPath: path, host: address, port: number, bundleID: bundleID,
                     iconsDirectory: iconsPath, ignoredBundleIDs: [], inventory: { _ in },

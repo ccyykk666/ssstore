@@ -41,6 +41,8 @@ final class PairingLoopbackController {
 
     @ObservationIgnored private var configuration: NETunnelProviderManager?
     @ObservationIgnored private var statusObserver: NSObjectProtocol?
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var lease = LoopbackLease()
     private var starting = false
     private var retrying = false
     private var status: NEVPNStatus = .disconnected
@@ -72,52 +74,63 @@ final class PairingLoopbackController {
     var canStop: Bool { !starting && [.connecting, .connected, .reasserting].contains(status) }
 
     func refreshStatus() async {
-        do { _ = try await existingConfiguration() }
-        catch { logger.warning("Loopback configuration lookup failed: \(DiagnosticLog.errorDetails(error))") }
+        guard !starting else { return }
+        revision &+= 1
+        let request = revision
+        do {
+            let saved = try await loadConfiguration()
+            // A preference read started before a user action cannot replace its session.
+            guard revision == request else { return }
+            configuration = saved
+        } catch { logger.warning("Loopback configuration lookup failed: \(DiagnosticLog.errorDetails(error))") }
         readStatus()
     }
 
-    func connect() async throws {
+    var automaticConnectionDate: Date? {
+        guard let connection = configuration?.connection, connection.status == .connected else { return nil }
+        return lease.ownedSession(connection.connectedDate)
+    }
+
+    func connect(automatically: Bool = false) async throws {
         guard let identifier = Self.providerIdentifier else { throw ConnectionError.missingExtension }
+        guard !starting else { throw ConnectionError.unavailableSession }
+        starting = true
+        revision &+= 1
+        defer { starting = false; retrying = false; readStatus() }
         do {
-            let saved = try await existingConfiguration()
-            if let saved { try await saved.loadFromPreferences() }
-            let manager = saved ?? NETunnelProviderManager()
-            if saved == nil {
-                let provider = NETunnelProviderProtocol()
-                provider.providerBundleIdentifier = identifier
-                provider.serverAddress = PairingLoopback.peerAddress
-                manager.protocolConfiguration = provider
-                manager.localizedDescription = "ssstore 回环"
-            }
-            try await enable(manager)
-            configuration = manager
-            starting = true
-            defer { starting = false; retrying = false; readStatus() }
-            do {
-                try await startAndWait(manager)
-            } catch where isRetryable(error) {
-                logger.warning("Loopback interrupted, retrying once: \(DiagnosticLog.errorDetails(error))")
-                retrying = true
-                try await Task.sleep(for: .seconds(1))
-                try await manager.loadFromPreferences()
-                try await enable(manager)
+            for attempt in 0...1 {
+                try Task.checkCancellation()
                 do {
-                    try await startAndWait(manager)
+                    // Another VPN can disable or replace our saved configuration.
+                    // Reload it before each attempt and only modify our own profile.
+                    let saved = try await loadConfiguration()
+                    let manager = saved ?? NETunnelProviderManager()
+                    if saved == nil {
+                        let provider = NETunnelProviderProtocol()
+                        provider.providerBundleIdentifier = identifier
+                        provider.serverAddress = PairingLoopback.peerAddress
+                        manager.protocolConfiguration = provider
+                        manager.localizedDescription = "ssstore 回环"
+                    }
+                    configuration = manager
+                    try await enable(manager)
+                    let requested = try await startAndWait(manager, allowStart: true)
+                    lease.connected(at: manager.connection.connectedDate, automatic: automatically, requested: requested)
+                    logger.info("Loopback ready automatic=\(automatically) requested=\(requested) attempt=\(attempt + 1)")
+                    return
                 } catch where isRetryable(error) {
-                    logger.warning("Loopback retry failed: \(DiagnosticLog.errorDetails(error))")
-                    throw ConnectionError.switchFailed
+                    logger.warning("Loopback attempt \(attempt + 1) failed: \(DiagnosticLog.errorDetails(error))")
+                    guard attempt == 0 else { throw ConnectionError.switchFailed }
+                    retrying = true
+                    try await Task.sleep(for: .milliseconds(600))
                 }
             }
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as ConnectionError {
-            readStatus()
             logger.warning("Loopback connection failed: \(error.localizedDescription)")
             throw error
         } catch {
-            configuration = nil
-            readStatus()
             logger.warning("Loopback start failed: \(DiagnosticLog.errorDetails(error))")
             throw NSError(domain: "ssstore.PairingLoopback", code: (error as NSError).code, userInfo: [
                 NSLocalizedDescriptionKey: "无法启动 ssstore 回环。请检查系统 VPN 授权和签名权限。\n\(error.localizedDescription)",
@@ -137,23 +150,26 @@ final class PairingLoopbackController {
             return failure == .startFailed || failure == .startTimedOut
         }
         guard let vpn = error as? NEVPNError else { return false }
-        return vpn.code == .connectionFailed || vpn.code == .configurationStale
+        return vpn.code == .connectionFailed || vpn.code == .configurationStale || vpn.code == .configurationDisabled
     }
 
-    private func startAndWait(_ manager: NETunnelProviderManager) async throws {
+    private func startAndWait(_ manager: NETunnelProviderManager, allowStart: Bool) async throws -> Bool {
         guard let session = manager.connection as? NETunnelProviderSession else { throw ConnectionError.unavailableSession }
         if session.status == .disconnecting { try await waitForStop(session) }
         try Task.checkCancellation()
         let requested = session.status == .invalid || session.status == .disconnected
-        if requested { try session.startTunnel(options: nil) }
+        if requested {
+            guard allowStart else { throw ConnectionError.disconnected }
+            try session.startTunnel(options: nil)
+        }
         let start = ContinuousClock.now
         var connectedAt: ContinuousClock.Instant?
-        var sawActivity = false
+        var sawActivity = !requested
         while true {
             let now = ContinuousClock.now
             switch session.status {
             case .connected:
-                if let connectedAt, now - connectedAt >= .milliseconds(600) { return }
+                if let connectedAt, now - connectedAt >= .milliseconds(600) { return requested }
                 if connectedAt == nil { connectedAt = now }
                 sawActivity = true
             case .connecting, .reasserting:
@@ -173,6 +189,8 @@ final class PairingLoopbackController {
     }
 
     func disconnect() async throws {
+        revision &+= 1
+        lease = LoopbackLease()
         // A signing profile without VPN authorization must still be able to
         // leave built-in mode when we have no tunnel configuration to stop.
         if configuration == nil { await refreshStatus() }
@@ -191,19 +209,32 @@ final class PairingLoopbackController {
         }
     }
 
-    func requireConnection() async throws {
+    func requireConnection(allowStart: Bool) async throws {
         guard Self.providerIdentifier != nil else { throw ConnectionError.missingExtension }
-        guard try await existingConfiguration()?.connection.status == .connected else { throw ConnectionError.disconnected }
+        if configuration?.connection.status == .connected { return }
+        if allowStart {
+            try await connect(automatically: true)
+            return
+        }
+        await refreshStatus()
+        guard let manager = configuration else { throw ConnectionError.disconnected }
+        switch manager.connection.status {
+        case .connected: return
+        case .connecting, .reasserting:
+            _ = try await startAndWait(manager, allowStart: false)
+        default: throw ConnectionError.disconnected
+        }
     }
 
-    private func existingConfiguration() async throws -> NETunnelProviderManager? {
-        if let configuration { return configuration }
+    private func loadConfiguration() async throws -> NETunnelProviderManager? {
         guard let identifier = Self.providerIdentifier else { return nil }
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-        if let configuration { return configuration }
-        configuration = managers.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == identifier }
-        readStatus()
-        return configuration
+        let matching = managers.filter {
+            ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == identifier
+        }
+        return matching.first { $0.connection.status == .connected }
+            ?? matching.first { $0.isEnabled }
+            ?? matching.first
     }
 
     private func readStatus() {

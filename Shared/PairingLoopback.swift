@@ -29,3 +29,16 @@ enum PairingLoopback {
         return reflected
     }
 }
+
+// Only a session started automatically by this app may be stopped on idle.
+struct LoopbackLease {
+    private var start: Date?
+
+    mutating func connected(at date: Date?, automatic: Bool, requested: Bool) {
+        start = automatic && (requested || date == start) ? date : nil
+    }
+
+    func ownedSession(_ date: Date?) -> Date? {
+        date == start ? start : nil
+    }
+}

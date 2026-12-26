@@ -265,7 +265,10 @@
              status: response.status.code,
 --- a/Sources/ApplePackage/SAP/SAPSigner+Connect.swift
 +++ b/Sources/ApplePackage/SAP/SAPSigner+Connect.swift
-@@ -3,10 +3,13 @@
+@@ -1,12 +1,16 @@
+ import AsyncHTTPClient
+ import Foundation
++import NIOCore
 
  public extension SAPSigner {
      /// Establish protocol-200 state using Apple's certificate and two-round setup service.
@@ -280,21 +283,20 @@
              let body = try payload.map {
                  try PropertyListSerialization.data(fromPropertyList: ["sign-sap-setup-buffer": $0], format: .xml, options: 0)
              }
-@@ -16,6 +19,22 @@
+@@ -16,6 +20,21 @@
              )
 -            let accumulator = ResponseAccumulator(request: request, maxBodySize: 2 * 1024 * 1024)
 -            let response = try await client.execute(request: request, delegate: accumulator).futureResult.get()
 +            // Bound the complete exchange, including any transient certificate retry.
-+            let expiry = ProcessInfo.processInfo.systemUptime + 30
++            let expiry = NIODeadline.now() + TimeAmount.seconds(30)
 +            func send() async throws -> HTTPClient.Response {
 +                try Task.checkCancellation()
 +                let accumulator = ResponseAccumulator(request: request, maxBodySize: 2 * 1024 * 1024)
-+                let remaining = Int64(max(0, expiry - ProcessInfo.processInfo.systemUptime) * 1000)
-+                return try await client.execute(request: request, delegate: accumulator, deadline: .now() + .milliseconds(remaining)).futureResult.get()
++                return try await client.execute(request: request, delegate: accumulator, deadline: expiry).futureResult.get()
 +            }
 +            var response = try await send()
 +            if body == nil, [502, 503, 504].contains(response.status.code),
-+               response.headers["retry-after"].isEmpty, expiry - ProcessInfo.processInfo.systemUptime > 1 {
++               response.headers["retry-after"].isEmpty, expiry - NIODeadline.now() > TimeAmount.seconds(1) {
 +                if let trace { APLogger.info("auth [\(trace)] retry SAP certificate HTTP=\(response.status.code)") }
 +                try await Task.sleep(nanoseconds: 500_000_000)
 +                response = try await send()

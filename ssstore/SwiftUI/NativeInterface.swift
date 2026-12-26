@@ -472,8 +472,10 @@ private struct StoreRow: View {
     }
     private var label: some View {
         HStack(spacing: 14) {
-            let side: CGFloat = row.compact ? 46 : 52
-            if let url = row.icon {
+            let side: CGFloat = row.displayKey != nil ? 36 : (row.compact ? 46 : 52)
+            if let url = row.icon, url.isFileURL, url.pathExtension.lowercased() == "ipa" {
+                PackageIcon(file: url, side: side).id(url)
+            } else if let url = row.icon {
                 StoreIcon(url: url, side: side)
             } else if row.compact || row.productHeader || row.isDownload {
                 Image(systemName: "app").foregroundStyle(.secondary).frame(width: side, height: side)

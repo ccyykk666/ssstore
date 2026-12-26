@@ -30,20 +30,31 @@ struct IPAFile: Sendable {
 
     static var directory: URL { URL.applicationSupportDirectory.appendingPathComponent("ImportedPackages", isDirectory: true) }
 
-    static func read(_ url: URL) throws -> Self {
-        let archive = try Archive(url: url, accessMode: .read)
-        let entries = archive.filter { StoreDownloadProtocol.isMainInfoPlist($0.path) }
-        guard entries.count == 1, let entry = entries.first, entry.type == .file, entry.uncompressedSize <= 1_048_576 else {
-            throw IPAReadError.invalid
-        }
+    static func data(in archive: Archive, entry: Entry, limit: Int) throws -> Data {
+        guard entry.type == .file, entry.uncompressedSize <= UInt64(limit) else { throw IPAReadError.invalid }
         var data = Data()
         let crc = try archive.extract(entry) { chunk in
-            guard data.count + chunk.count <= 1_048_576 else { throw IPAReadError.invalid }
+            try Task.checkCancellation()
+            guard chunk.count <= limit - data.count else { throw IPAReadError.invalid }
             data.append(chunk)
         }
-        guard crc == entry.checksum,
-              let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let bundle = info["CFBundleIdentifier"] as? String, !bundle.isEmpty,
+        guard crc == entry.checksum else { throw IPAReadError.invalid }
+        return data
+    }
+
+    static func appInfo(in archive: Archive) throws -> (root: String, info: [String: Any]) {
+        let entries = archive.filter { StoreDownloadProtocol.isMainInfoPlist($0.path) }
+        guard entries.count == 1, let entry = entries.first else { throw IPAReadError.invalid }
+        let bytes = try data(in: archive, entry: entry, limit: 1_048_576)
+        guard let info = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any]
+        else { throw IPAReadError.invalid }
+        return (String(entry.path.dropLast("Info.plist".count)), info)
+    }
+
+    static func read(_ url: URL) throws -> Self {
+        let archive = try Archive(url: url, accessMode: .read)
+        let (_, info) = try appInfo(in: archive)
+        guard let bundle = info["CFBundleIdentifier"] as? String, !bundle.isEmpty,
               let version = info["CFBundleShortVersionString"] as? String else { throw IPAReadError.invalid }
         let types = info["CFBundleURLTypes"] as? [[String: Any]] ?? []
         let plugins = archive.compactMap { item -> String? in

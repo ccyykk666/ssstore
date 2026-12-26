@@ -55,7 +55,7 @@ enum StoreDownloadService {
         let result = try await product(account: &account, package: package, version: versionID, operation: "version-metadata") { item in
             guard let metadata = item["metadata"] as? [String: Any] else { throw StoreDownloadError.invalidPackage }
             download = try? output(item: item, email: email)
-            return try StoreHistorySupport.details(metadata)
+            return try StoreHistorySupport.details(metadata, versionID: versionID)
         }
         if let download {
             await prepared.insert(download, for: cacheKey(account: account, package: package, version: versionID))

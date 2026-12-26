@@ -3,6 +3,17 @@ import Foundation
 @main
 enum PairingLoopbackChecks {
     static func main() {
+        var lease = LoopbackLease()
+        let first = Date(timeIntervalSince1970: 100)
+        let replacement = first.addingTimeInterval(1)
+        lease.connected(at: first, automatic: true, requested: false)
+        precondition(lease.ownedSession(first) == nil, "Do not claim an existing VPN")
+        lease.connected(at: first, automatic: true, requested: true)
+        lease.connected(at: first, automatic: true, requested: false)
+        precondition(lease.ownedSession(first) == first, "Retain ownership when reusing our session")
+        precondition(lease.ownedSession(nil) == nil && lease.ownedSession(replacement) == nil)
+        lease.connected(at: first, automatic: false, requested: false)
+        precondition(lease.ownedSession(first) == nil, "Manual use cancels the idle stop")
         let local: [UInt8] = [10, 7, 1, 1]
         let peer: [UInt8] = [10, 7, 0, 1]
         precondition(PairingLoopback.interfaceAddress == "10.7.1.1")
