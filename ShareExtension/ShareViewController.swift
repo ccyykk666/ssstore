@@ -74,6 +74,7 @@ private struct ShareScreen: View {
                     }
                 } footer: { if let status { Text(status) } }
             }
+            .softTopScrollEdge()
             .navigationTitle("ssstore").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { context?.completeRequest(returningItems: nil) } }
         }

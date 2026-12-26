@@ -310,6 +310,7 @@ struct StoreScreen: View {
 
     var body: some View {
         content
+            .softTopScrollEdge()
             .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(root && !isSheet ? .large : .inline)
             .toolbar {
