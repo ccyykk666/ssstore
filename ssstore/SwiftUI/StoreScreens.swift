@@ -162,23 +162,21 @@ private final class NativeHistoryVersion: NativePage {
     }
 
     override func rows() -> [NativeSection] {
+        let metadata = archive.historyMetadata[versionID]
         let notes: NativeSection
-        if let text = archive.historyMetadata[versionID]?.releaseNotes {
+        if let text = metadata?.releaseNotes {
             notes = NativeSection(title: "新功能", rows: [NativeRow(title: text)])
         } else if archive.isLoadingIndex {
             notes = NativeSection(title: "新功能", rows: [.placeholder(.paragraph, label: "正在加载更新日志")])
         } else {
             notes = NativeSection(title: "新功能", rows: [NativeRow(title: "暂无更新日志")])
         }
-        let local = model.records.first { $0.id == package.id }?.installed
-        var comparison = [NativeRow(title: "所选版本", detail: package.software.version)]
-        if let version = local?.version { comparison.insert(NativeRow(title: "本机版本", detail: version), at: 0) }
-        comparison.append(NativeRow(title: "商店版本", detail: archive.package.software.version))
-        if let date = archive.historyMetadata[versionID]?.releaseDate {
-            comparison.append(NativeRow(title: "发布时间", detail: date.formatted(date: .long, time: .omitted)))
+        var details = [NativeRow(title: "所选版本", detail: package.software.version)]
+        if let date = metadata?.releaseDate {
+            details.append(NativeRow(title: "发布时间", detail: date.formatted(date: .long, time: .omitted)))
         }
         return [
-            NativeSection(rows: comparison),
+            NativeSection(rows: details),
             notes,
             NativeSection(rows: [working ? NativeRow(title: "正在请求下载…") : link("下载") { [weak self] in self?.download() }]),
         ]
