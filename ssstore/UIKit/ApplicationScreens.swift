@@ -1,4 +1,5 @@
 import UIKit
+import Symbols
 import Combine
 import Observation
 import ApplePackage
@@ -19,6 +20,9 @@ final class NativeApps: NativeSearchPage {
     var filter = Filter.all
     private var menuKey = ""
     private let refreshButton = UIButton(type: .system)
+    private let refreshIcon = UIImageView(image: UIImage(systemName: "arrow.triangle.2.circlepath"))
+    private var wasRefreshing = false
+    private var restoreIcon: Task<Void, Never>?
     private let refreshButtonSize: CGFloat = 52
     private let refreshButtonMargin: CGFloat = 12
     init(_ model: AppModel) { super.init(model, title: "ssstore") }
@@ -33,7 +37,14 @@ final class NativeApps: NativeSearchPage {
         var configuration: UIButton.Configuration
         if #available(iOS 26.0, *) { configuration = .prominentGlass() }
         else { configuration = .filled() }
-        configuration.image = UIImage(systemName: "arrow.triangle.2.circlepath")
+        refreshIcon.tintColor = .white
+        refreshIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
+        refreshIcon.translatesAutoresizingMaskIntoConstraints = false
+        refreshButton.addSubview(refreshIcon)
+        NSLayoutConstraint.activate([
+            refreshIcon.centerXAnchor.constraint(equalTo: refreshButton.centerXAnchor),
+            refreshIcon.centerYAnchor.constraint(equalTo: refreshButton.centerYAnchor),
+        ])
         configuration.cornerStyle = .capsule
         configuration.baseBackgroundColor = .systemBlue
         refreshButton.configuration = configuration
@@ -62,6 +73,11 @@ final class NativeApps: NativeSearchPage {
     }
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        wasRefreshing = false
+        restoreIcon?.cancel()
+        restoreIcon = nil
+        refreshIcon.layer.removeAnimation(forKey: "refreshRotation")
+        refreshIcon.image = UIImage(systemName: "arrow.triangle.2.circlepath")
         refreshButton.removeFromSuperview()
     }
     override func didPresentSearchController(_ searchController: UISearchController) {
@@ -71,13 +87,60 @@ final class NativeApps: NativeSearchPage {
     func didDismissSearchController(_ searchController: UISearchController) {
         refreshButton.isHidden = false
     }
+    private func setRefreshIcon(completed: Bool) {
+        let name = completed ? "checkmark" : "arrow.triangle.2.circlepath"
+        guard let image = UIImage(systemName: name) else { return }
+        if UIAccessibility.isReduceMotionEnabled || refreshIcon.window == nil {
+            refreshIcon.image = image
+        } else {
+            refreshIcon.setSymbolImage(image, contentTransition: .replace)
+        }
+    }
+
     private func updateRefreshButton() {
+        guard refreshButton.superview != nil else { return }
         let refreshing = model.isRefreshingApps
+        let justFinished = wasRefreshing && !refreshing
+        wasRefreshing = refreshing
         refreshButton.isEnabled = refreshing || !model.busy
-        refreshButton.accessibilityLabel = refreshing ? "正在刷新应用" : "刷新应用"
-        guard let layer = refreshButton.imageView?.layer else { return }
+        let layer = refreshIcon.layer
         let key = "refreshRotation"
-        guard refreshing, !UIAccessibility.isReduceMotionEnabled else {
+        if refreshing, restoreIcon != nil {
+            restoreIcon?.cancel()
+            restoreIcon = nil
+            layer.removeAnimation(forKey: key)
+            setRefreshIcon(completed: false)
+        }
+        refreshButton.accessibilityLabel = refreshing ? "正在刷新应用" : "刷新应用"
+        if !refreshing {
+            guard justFinished else { return }
+            let angle = (layer.presentation()?.value(forKeyPath: "transform.rotation.z") as? NSNumber)?.doubleValue
+            layer.removeAnimation(forKey: key)
+            guard model.refreshCompleted, !refreshButton.isHidden else { return }
+            // The two arrows are symmetric. Ease into the next half-turn
+            // before replacing the symbol so the spinning glyph never snaps back.
+            var settleTime = 0.0
+            if let angle, !UIAccessibility.isReduceMotionEnabled {
+                let end = ceil(angle / .pi) * .pi
+                let settle = CABasicAnimation(keyPath: "transform.rotation.z")
+                settle.fromValue = angle
+                settle.toValue = end
+                settleTime = (end - angle) / .pi * 0.28
+                settle.duration = settleTime
+                settle.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                layer.add(settle, forKey: key)
+            }
+            restoreIcon = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(settleTime)) } catch { return }
+                self?.setRefreshIcon(completed: true)
+                UIAccessibility.post(notification: .announcement, argument: "刷新完成")
+                do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }
+                self?.setRefreshIcon(completed: false)
+                self?.restoreIcon = nil
+            }
+            return
+        }
+        guard !UIAccessibility.isReduceMotionEnabled else {
             layer.removeAnimation(forKey: key)
             return
         }

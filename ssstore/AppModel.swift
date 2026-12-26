@@ -12,6 +12,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var installationBackgroundNotice: String?
     @Published var isChecking = false
     @Published private(set) var isRefreshingApps = false
+    private(set) var refreshCompleted = false
     @Published private(set) var matchProgress: ApplicationMatchProgress?
     @Published var message: String?
     @Published var scannedAt: Date?
@@ -27,7 +28,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var pairingConnection: PairingConnection {
         didSet { UserDefaults.standard.set(pairingConnection.rawValue, forKey: "pairingConnection") }
     }
-    private var checkTask: Task<Void, Never>?
+    private var checkTask: Task<Bool, Never>?
     private var revealTask: Task<Void, Never>?
     private var revealTaskID: UUID?
     private var pendingInstallRefreshes: [String: InstallRefresh] = [:]
@@ -224,15 +225,21 @@ final class AppModel: ObservableObject {
     /// never starts a query against an old inventory.
     func refreshApps() async {
         guard !busy, !isRefreshingApps else { return }
+        refreshCompleted = false
         isRefreshingApps = true
         stopRevealingMatches()
         matchProgress = ApplicationMatchProgress(scope: country)
         defer { isRefreshingApps = false }
-        guard await scan() else { return }
+        guard await scan() else { matchProgress = nil; return }
         // System apps are read with the inventory and have no store lookup.
         recordMatches(records.filter { $0.installed.isSystem }, scope: country)
         checkUpdates()
-        await checkTask?.value
+        let finished = await checkTask?.value ?? !records.isEmpty
+        // The counters and badges reveal progressively after the last response.
+        await revealTask?.value
+        guard finished, !Task.isCancelled, let progress = matchProgress,
+              progress.scope == country, !progress.hasUnrevealed else { return }
+        refreshCompleted = Set(progress.matches.map(\.id)) == Set(records.map(\.id))
     }
 
     func inspect(_ operation: InspectionOperation, bundleID: String = "", path: String = "/",
@@ -579,21 +586,23 @@ final class AppModel: ObservableObject {
         queryWarning = ""
         checkTask = Task {
             var warning: String?
+            var succeeded = true
             defer {
                 queryWarning = warning ?? ""
                 busy = false; isChecking = false; activity = ""; checkTask = nil; persist()
             }
             for bundles in batches {
-                if Task.isCancelled { break }
+                if Task.isCancelled { return false }
                 // Throttle batches rather than sleeping once per app.
                 let wait = nextLookupAt.timeIntervalSinceNow
-                if wait > 0 { do { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) } catch { break } }
-                if Task.isCancelled { break }
+                if wait > 0 { do { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) } catch { return false } }
+                if Task.isCancelled { return false }
                 nextLookupAt = Date().addingTimeInterval(3.2)
                 let bundleIDs = Set(bundles)
                 do {
                     let batch = try await AppleLookup.fetchForScope(bundleIDs: bundles, scope: region, knownStoreIDs: knownStoreIDs)
-                    if Task.isCancelled { break }
+                    if Task.isCancelled { return false }
+                    if !batch.errors.isEmpty { succeeded = false }
                     warning = batch.catalogWarning ?? warning
                     applyLookup(ids: ids, bundles: bundleIDs, scope: region) { record in
                         let key = record.effectiveBundleID
@@ -608,19 +617,21 @@ final class AppModel: ObservableObject {
                     persist()
                     if batch.stopAfterBatch {
                         message = "美国商店请求受限，已停止查询并保留中国大陆结果。请稍后重试。"
-                        break
+                        return false
                     }
-                } catch is CancellationError { break }
+                } catch is CancellationError { return false }
                 catch {
-                    if Task.isCancelled { break }
+                    if Task.isCancelled { return false }
+                    succeeded = false
                     applyLookup(ids: ids, bundles: bundleIDs, scope: region) { $0.error = error.localizedDescription }
                     // A rate-limit response should end the batch instead of hammering the service.
                     if case LookupError.http(429) = error {
                         message = "Apple 请求受限，已停止查询并保留结果。请稍后重试。"
-                        break
+                        return false
                     }
                 }
             }
+            return succeeded && !Task.isCancelled
         }
     }
 
