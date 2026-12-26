@@ -19,143 +19,19 @@ final class NativeApps: NativeSearchPage {
     enum Filter { case all, attention, updates, pending, failed }
     var filter = Filter.all
     private var menuKey = ""
-    private let refreshButton = UIButton(type: .system)
-    private let refreshIcon = UIImageView(image: UIImage(systemName: "arrow.triangle.2.circlepath"))
-    private var wasRefreshing = false
-    private var restoreIcon: Task<Void, Never>?
-    private let refreshButtonSize: CGFloat = 52
-    private let refreshButtonMargin: CGFloat = 12
     init(_ model: AppModel) { super.init(model, title: "ssstore") }
-    required init?(coder: NSCoder) { fatalError() }
     func showApplications(_ filter: Filter = .all) {
-        self.filter = filter; query = ""; search.searchBar.text = ""; search.isActive = false
+        self.filter = filter; query = ""; searching = false
         reload()
     }
-    override func viewDidLoad() {
-        super.viewDidLoad(); search.searchBar.placeholder = "搜索应用或 Bundle ID"
-        navigationItem.leftBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in guard let self else { return }; sheet(NativeSettings(model)) })
-        var configuration: UIButton.Configuration
-        if #available(iOS 26.0, *) { configuration = .prominentGlass() }
-        else { configuration = .filled() }
-        refreshIcon.tintColor = .white
-        refreshIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
-        refreshIcon.translatesAutoresizingMaskIntoConstraints = false
-        refreshButton.addSubview(refreshIcon)
-        NSLayoutConstraint.activate([
-            refreshIcon.centerXAnchor.constraint(equalTo: refreshButton.centerXAnchor),
-            refreshIcon.centerYAnchor.constraint(equalTo: refreshButton.centerYAnchor),
-        ])
-        configuration.cornerStyle = .capsule
-        configuration.baseBackgroundColor = .systemBlue
-        refreshButton.configuration = configuration
-        refreshButton.accessibilityLabel = "刷新应用"
-        refreshButton.translatesAutoresizingMaskIntoConstraints = false
-        refreshButton.addAction(UIAction { [weak self] _ in
-            guard let self, !self.model.busy, !self.model.isRefreshingApps else { return }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            Task { await self.model.refreshApps() }
-        }, for: .touchUpInside)
-        tableView.contentInset.bottom += refreshButtonSize + 2 * refreshButtonMargin
+    override func prepare() {
+        prompt = "搜索应用或 Bundle ID"
+        leading = [PageTool("设置", "gearshape") { [weak self] in
+            guard let self else { return }
+            sheet(NativeSettings(model))
+        }]
     }
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        guard refreshButton.superview == nil, let container = navigationController?.view else { return }
-        let safeArea = container.safeAreaLayoutGuide
-        refreshButton.isHidden = search.isActive
-        container.addSubview(refreshButton)
-        NSLayoutConstraint.activate([
-            refreshButton.widthAnchor.constraint(equalToConstant: refreshButtonSize),
-            refreshButton.heightAnchor.constraint(equalTo: refreshButton.widthAnchor),
-            refreshButton.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: -26),
-            refreshButton.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor, constant: -refreshButtonMargin),
-        ])
-        updateRefreshButton()
-    }
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        wasRefreshing = false
-        restoreIcon?.cancel()
-        restoreIcon = nil
-        refreshIcon.layer.removeAnimation(forKey: "refreshRotation")
-        refreshIcon.image = UIImage(systemName: "arrow.triangle.2.circlepath")
-        refreshButton.removeFromSuperview()
-    }
-    override func didPresentSearchController(_ searchController: UISearchController) {
-        super.didPresentSearchController(searchController)
-        refreshButton.isHidden = true
-    }
-    func didDismissSearchController(_ searchController: UISearchController) {
-        refreshButton.isHidden = false
-    }
-    private func setRefreshIcon(completed: Bool) {
-        let name = completed ? "checkmark" : "arrow.triangle.2.circlepath"
-        guard let image = UIImage(systemName: name) else { return }
-        if UIAccessibility.isReduceMotionEnabled || refreshIcon.window == nil {
-            refreshIcon.image = image
-        } else {
-            refreshIcon.setSymbolImage(image, contentTransition: .replace)
-        }
-    }
-
-    private func updateRefreshButton() {
-        guard refreshButton.superview != nil else { return }
-        let refreshing = model.isRefreshingApps
-        let justFinished = wasRefreshing && !refreshing
-        wasRefreshing = refreshing
-        refreshButton.isEnabled = refreshing || !model.busy
-        let layer = refreshIcon.layer
-        let key = "refreshRotation"
-        if refreshing, restoreIcon != nil {
-            restoreIcon?.cancel()
-            restoreIcon = nil
-            layer.removeAnimation(forKey: key)
-            setRefreshIcon(completed: false)
-        }
-        refreshButton.accessibilityLabel = refreshing ? "正在刷新应用" : "刷新应用"
-        if !refreshing {
-            guard justFinished else { return }
-            let angle = (layer.presentation()?.value(forKeyPath: "transform.rotation.z") as? NSNumber)?.doubleValue
-            layer.removeAnimation(forKey: key)
-            guard model.refreshCompleted, !refreshButton.isHidden else { return }
-            // The two arrows are symmetric. Ease into the next half-turn
-            // before replacing the symbol so the spinning glyph never snaps back.
-            var settleTime = 0.0
-            if let angle, !UIAccessibility.isReduceMotionEnabled {
-                let end = ceil(angle / .pi) * .pi
-                let settle = CABasicAnimation(keyPath: "transform.rotation.z")
-                settle.fromValue = angle
-                settle.toValue = end
-                settleTime = (end - angle) / .pi * 0.28
-                settle.duration = settleTime
-                settle.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                layer.add(settle, forKey: key)
-            }
-            restoreIcon = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(settleTime)) } catch { return }
-                self?.setRefreshIcon(completed: true)
-                UIAccessibility.post(notification: .announcement, argument: "刷新完成")
-                do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }
-                self?.setRefreshIcon(completed: false)
-                self?.restoreIcon = nil
-            }
-            return
-        }
-        guard !UIAccessibility.isReduceMotionEnabled else {
-            layer.removeAnimation(forKey: key)
-            return
-        }
-        guard layer.animation(forKey: key) == nil else { return }
-        let rotation = CABasicAnimation(keyPath: "transform.rotation.z")
-        rotation.fromValue = 0
-        rotation.toValue = 2 * Double.pi
-        rotation.duration = 0.85
-        rotation.repeatCount = .infinity
-        rotation.timingFunction = CAMediaTimingFunction(name: .linear)
-        layer.add(rotation, forKey: key)
-    }
-
     override func rows() -> [NativeSection] {
-        updateRefreshButton()
         let refreshing = model.isRefreshingApps
         let includeSystem = UserDefaults.standard.bool(forKey: "includeSystemApps")
         let listed = model.records.filter { includeSystem || !$0.installed.isSystem }
@@ -165,12 +41,21 @@ final class NativeApps: NativeSearchPage {
         if (filter == .failed && statistics.failures == 0) || (filter == .updates && statistics.updates == 0) { filter = .all }
         let key = "\(model.isChecking)|\(filter)|\(includeSystem)"
         if key != menuKey {
-        menuKey = key
-        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIAction(title: "停止刷新", image: UIImage(systemName: "stop.circle"), attributes: model.isChecking ? [] : .hidden) { [weak self] _ in self?.model.cancelCheck() },
-            UIAction(title: "仅显示差异项", image: UIImage(systemName: "line.3.horizontal.decrease"), state: filter == .attention ? .on : .off) { [weak self] _ in guard let self else { return }; filter = filter == .attention ? .all : .attention; reload() },
-            UIAction(title: "显示系统应用", image: UIImage(systemName: "gearshape"), state: includeSystem ? .on : .off) { [weak self] _ in UserDefaults.standard.set(!includeSystem, forKey: "includeSystemApps"); self?.reload() }
-        ]))
+            menuKey = key
+            var actions = [PageAction]()
+            if model.isChecking {
+                actions.append(PageAction("停止刷新", "stop.circle") { [weak self] in self?.model.cancelCheck() })
+            }
+            actions.append(PageAction("仅显示差异项", "line.3.horizontal.decrease", selected: filter == .attention) { [weak self] in
+                guard let self else { return }
+                filter = filter == .attention ? .all : .attention
+                reload()
+            })
+            actions.append(PageAction("显示系统应用", "gearshape", selected: includeSystem) { [weak self] in
+                UserDefaults.standard.set(!includeSystem, forKey: "includeSystemApps")
+                self?.reload()
+            })
+            trailing = [PageTool("更多", "ellipsis", menu: actions)]
         }
         var summary = [NativeRow(title: "", metrics: [statistics.applications, statistics.updates, statistics.pending, statistics.failures], metricActions: [
             0: { [weak self] in self?.showApplications() },
@@ -208,8 +93,7 @@ final class NativeApps: NativeSearchPage {
 @MainActor
 final class NativeAppDetail: NativePage {
     let id: String
-    init(_ model: AppModel, id: String) { self.id = id; super.init(model, title: "版本详情"); navigationItem.largeTitleDisplayMode = .never }
-    required init?(coder: NSCoder) { fatalError() }
+    init(_ model: AppModel, id: String) { self.id = id; super.init(model, title: "版本详情") }
     override func rows() -> [NativeSection] {
         guard let record = model.records.first(where: { $0.id == id }) else { return [] }
         let app = record.installed
@@ -251,7 +135,7 @@ final class NativeAppDetail: NativePage {
     }
 
     private func openStore(for record: AppRecord) {
-        guard navigationController?.topViewController === self else { return }
+        guard isCurrent else { return }
         let region = (record.release?.country ?? (model.country == StoreQueryPolicy.chinaThenUS ? "cn" : model.country)).uppercased()
         push(NativeSharedProduct(model, bundleID: record.effectiveBundleID, country: region))
     }
@@ -268,10 +152,8 @@ final class NativeStoreSearch: NativeSearchPage {
     var loading = false
     private var menuKey = ""
     init(_ model: AppModel) { super.init(model, title: "搜索") }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        search.searchBar.placeholder = "关键词、Bundle ID 或链接"
+    override func prepare() {
+        prompt = "关键词、Bundle ID 或链接"
     }
     override func rows() -> [NativeSection] {
         let regions = AppStore.this.possibleRegions.sorted()
@@ -285,16 +167,25 @@ final class NativeStoreSearch: NativeSearchPage {
         let localResults = term.isEmpty ? [] : model.records.filter {
             (includeSystem || !$0.installed.isSystem) && $0.matchesSearchQuery(term)
         }
-        navigationItem.hidesSearchBarWhenScrolling = !localResults.isEmpty || !results.isEmpty
         let key = ([region, entity.rawValue] + regions).joined(separator: "|")
         if key != menuKey {
-        menuKey = key
-        var buttons = [UIBarButtonItem(image: UIImage(systemName: entity.iconName), menu: UIMenu(children: EntityType.allCases.map { type in UIAction(title: type.rawValue, state: type == entity ? .on : .off) { [weak self] _ in self?.entity = type; self?.reset(); self?.reload() } }))]
-        if !regions.isEmpty {
-            buttons.insert(regionButton(menu: UIMenu(children: regions.map { key in UIAction(title: "\(StoreRegionNames.name(key))  \(key)", state: key == region ? .on : .off) { [weak self] _ in self?.region = key; UserDefaults.standard.set(key, forKey: "searchRegion"); self?.reset(); self?.reload() } })), at: 0)
-        }
-        navigationItem.rightBarButtonItems = buttons
-        buttons.forEach { $0.tintColor = .label }
+            menuKey = key
+            trailing = []
+            if !regions.isEmpty {
+                trailing.append(PageTool(region, "globe", menu: regions.map { code in
+                    PageAction(StoreRegionNames.name(code) + "  " + code, selected: code == region) { [weak self] in
+                        self?.region = code
+                        UserDefaults.standard.set(code, forKey: "searchRegion")
+                        self?.reset()
+                        self?.reload()
+                    }
+                }))
+            }
+            trailing.append(PageTool("平台", entity.iconName, menu: EntityType.allCases.map { type in
+                PageAction(type.rawValue, selected: type == entity) { [weak self] in
+                    self?.entity = type; self?.reset(); self?.reload()
+                }
+            }))
         }
         var sections: [NativeSection] = []
         if !localResults.isEmpty {
@@ -315,27 +206,13 @@ final class NativeStoreSearch: NativeSearchPage {
         }
         return sections
     }
-    private func regionButton(menu: UIMenu) -> UIBarButtonItem {
-        let button = UIButton(type: .system)
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = region; configuration.image = UIImage(systemName: "globe"); configuration.imagePadding = 6
-        configuration.baseForegroundColor = .label
-        configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in .label }
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var attributes = incoming; attributes.foregroundColor = .label; return attributes
-        }
-        button.tintColor = .label
-        button.configuration = configuration; button.menu = menu; button.showsMenuAsPrimaryAction = true
-        return UIBarButtonItem(customView: button)
-    }
     override func queryChanged() { reset(); scheduleReload() }
-    override func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-        super.searchBarSearchButtonClicked(searchBar)
+    override func submit() {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { reset(); reload(); return }
         if let link = AppStoreLink.parse(term) {
             reset()
-            (tabBarController as? NativeTabs)?.openStoreLink(link)
+            searching = false; push(NativeSharedProduct(model, link: link))
             return
         }
         reset(); let id = generation; let country = region; let type = entity
@@ -358,4 +235,3 @@ final class NativeStoreSearch: NativeSearchPage {
     }
     func reset() { request?.cancel(); request = nil; generation = UUID(); results = []; error = nil; loading = false }
 }
-

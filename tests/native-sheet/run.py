@@ -47,25 +47,7 @@ def source(revision):
         if revision:
             return subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT, text=True)
         return (ROOT / path).read_text()
-    path = "ssstore/UIKit/NativeFittingNavigation.swift"
-    exists = subprocess.run(["git", "cat-file", "-e", f"{revision}:{path}"], cwd=ROOT,
-                            capture_output=True).returncode == 0 if revision else (ROOT / path).exists()
-    if exists:
-        return read(path)
-    text = read("ssstore/UIKit/NativeInterface.swift")
-    start = text.index("/// Native scrollable content shares the adaptive UIKit sheet container.")
-    end = text.index("@MainActor\nclass NativePage:", start)
-    # The legacy settings entry used the content-fitting container. Adapt its
-    # old factory shape so the same UI scenario can compare a historical SHA.
-    legacy_factory = """
-@MainActor
-enum NativeSheetNavigation {
-    static func settings(root: UIViewController & NativeSheetContent) -> UINavigationController {
-        NativeFittingNavigation(root: root)
-    }
-}
-"""
-    return "import UIKit\n\n" + text[start:end] + legacy_factory
+    return read("ssstore/SwiftUI/StoreNavigation.swift")
 
 
 def main():
@@ -78,11 +60,10 @@ def main():
     output = (ROOT / args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix="sheet-probe-", dir=output))
-    (stage / "NativeFittingNavigation.swift").write_text(source(args.revision))
+    (stage / "StoreNavigation.swift").write_text(source(args.revision))
     shutil.copyfile(ROOT / "tests/native-sheet/Probe.swift", stage / "Probe.swift")
-    shutil.copyfile(ROOT / "ssstore/UIKit/NativeListCell.swift", stage / "NativeListCell.swift")
     config = {"name": "NativeSheetProbe", "options": {"deploymentTarget": {"iOS": "17.0"}}, "targets": {
-        "NativeSheetProbe": {"type": "application", "platform": "iOS", "sources": ["Probe.swift", "NativeFittingNavigation.swift", "NativeListCell.swift"],
+        "NativeSheetProbe": {"type": "application", "platform": "iOS", "sources": ["Probe.swift", "StoreNavigation.swift"],
             "settings": {"base": {"PRODUCT_BUNDLE_IDENTIFIER": "dev.personal.ssstore.NativeSheetProbe", "SWIFT_VERSION": "5.9", "TARGETED_DEVICE_FAMILY": "1"}},
             "info": {"path": "Info.plist", "properties": {"UILaunchScreen": {}, "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False, "UISceneConfigurations": {}},
                 "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"]}}}}}
@@ -147,7 +128,7 @@ def main():
     try:
         phase("booting " + runtime["name"])
         run("xcrun", "simctl", "boot", device)
-        run("xcrun", "simctl", "bootstatus", device, "-b", timeout=240)
+        run("xcrun", "simctl", "bootstatus", device, "-b", timeout=360)
         phase("waiting for simulator app services on " + runtime["name"] + " / " + device_type["name"])
         run("xcrun", "simctl", "listapps", device, capture=True, timeout=60)
         phase("opening simulator renderer")

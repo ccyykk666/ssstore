@@ -20,15 +20,15 @@ CHECK_INPUTS = {
         "scripts/patches/",
     ),
     "native_sheet": (
-        "ssstore/UIKit/NativeInterface.swift",
-        "ssstore/UIKit/NativeFittingNavigation.swift",
-        "ssstore/UIKit/NativeListCell.swift",
+        "ssstore/SwiftUI/NativeInterface.swift",
+        "ssstore/SwiftUI/StoreNavigation.swift",
+        "ssstore/SwiftUI/StoreTabs.swift",
         "tests/native-sheet/",
     ),
     "manifest_credentials": (
         "ssstore/ManifestAPICredentials.swift",
         "ssstore/InstallerManifestService.swift",
-        "ssstore/UIKit/ManifestServiceScreen.swift",
+        "ssstore/SwiftUI/ManifestServiceScreen.swift",
         "scripts/tests/ManifestCredentialChecks.swift",
     ),
     "core": (
@@ -37,8 +37,8 @@ CHECK_INPUTS = {
         "ssstore/InstallBackgroundExecution.swift",
         "ssstore/AppCacheCleaner.swift",
         "ssstore/StoreRuntime.swift",
-        "ssstore/UIKit/StoreScreens.swift",
-        "ssstore/UIKit/FileContents.swift",
+        "ssstore/SwiftUI/StoreScreens.swift",
+        "ssstore/SwiftUI/FileContents.swift",
     ),
     "downloads": (
         "scripts/applepackage-authentication.patch",

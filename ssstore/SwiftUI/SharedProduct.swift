@@ -33,16 +33,14 @@ final class NativeSharedProduct: NativePage {
         self.country = country
         self.fetchProduct = fetchProduct
         super.init(model, title: "应用详情")
-        navigationItem.largeTitleDisplayMode = .never
     }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); if request == nil { loadProduct() } }
-    override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); request?.cancel(); request = nil }
+    override func appeared() { if request == nil { loadProduct() } }
+    override func disappeared() { request?.cancel(); request = nil }
     override func rows() -> [NativeSection] {
         if let failure { return [NativeSection(rows: [NativeRow(title: failure, color: .secondaryLabel), link("重试") { [weak self] in self?.loadProduct() }])] }
         let header: [NativeRow] = [
             .placeholder(.product(showsPrice: true), label: "正在载入应用信息"),
-            .placeholder(.textBlock(lines: NativeDescriptionCell.collapsedLineLimit)),
+            .placeholder(.textBlock(lines: 6)),
             .placeholder(.disclosure),
             .placeholder(.disclosure),
         ]
@@ -55,9 +53,9 @@ final class NativeSharedProduct: NativePage {
             do {
                 let software = try await fetchProduct()
                 try Task.checkCancellation()
-                guard let nav = navigationController, nav.topViewController === self else { return }
+                guard isCurrent else { return }
                 let page = NativeProduct(model, package: AppStore.AppPackage(software: software, entityType: .iPhone), region: country)
-                nav.setViewControllers(Array(nav.viewControllers.dropLast()) + [page], animated: false)
+                route?.replaceTop(with: page)
             } catch {
                 guard !Task.isCancelled else { return }
                 failure = "无法载入此地区的应用信息，请检查网络或稍后重试。"
@@ -68,16 +66,3 @@ final class NativeSharedProduct: NativePage {
 }
 
 private enum SharedProductError: Error { case unavailable }
-
-extension NativeTabs {
-    func openStoreLink(_ link: AppStoreLink) {
-        loadViewIfNeeded()
-        let open = { [self] in
-            guard let nav = viewControllers?.last as? UINavigationController else { return }
-            selectedViewController = nav
-            store.search.isActive = false
-            nav.setViewControllers([store, NativeSharedProduct(model, link: link)], animated: false)
-        }
-        if presentedViewController != nil { dismiss(animated: true, completion: open) } else { open() }
-    }
-}

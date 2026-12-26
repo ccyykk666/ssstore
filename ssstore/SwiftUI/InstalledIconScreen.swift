@@ -15,13 +15,10 @@ final class NativeInstalledIcon: NativePage, UIColorPickerViewControllerDelegate
         self.bundleID = bundleID
         self.resourceName = resourceName
         super.init(model, title: "提取本机图标")
-        navigationItem.largeTitleDisplayMode = .never
     }
 
-    required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
+    override func prepare() {
         guard #available(iOS 18, *) else { return }
         Task { [weak self, bundleID, resourceName] in
             let supported = await Task.detached(priority: .utility) {

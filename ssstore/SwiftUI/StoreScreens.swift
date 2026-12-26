@@ -8,40 +8,6 @@ import UniformTypeIdentifiers
 import ZIPFoundation
 
 @MainActor
-final class NativeProductHeaderCell: UITableViewCell {
-    private let iconState = NativeIconState()
-    private let icon = UIImageView()
-    private let name = UILabel()
-    private let price = UILabel()
-    private let seller = UILabel()
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        selectionStyle = .none
-        name.font = .preferredFont(forTextStyle: .body); name.numberOfLines = 0
-        price.font = .preferredFont(forTextStyle: .subheadline); price.textColor = .secondaryLabel
-        seller.font = .preferredFont(forTextStyle: .subheadline); seller.textColor = .secondaryLabel; seller.numberOfLines = 0
-        for label in [name, price, seller] { label.adjustsFontForContentSizeCategory = true }
-        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        seller.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        price.setContentHuggingPriority(.required, for: .horizontal)
-        price.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let text = UIStackView(arrangedSubviews: [name, seller]); text.axis = .vertical; text.spacing = 2
-        icon.contentMode = .scaleAspectFit; icon.layer.cornerRadius = 11; icon.clipsToBounds = true
-        let row = UIStackView(arrangedSubviews: [icon, text, price]); row.alignment = .center; row.spacing = 16
-        row.translatesAutoresizingMaskIntoConstraints = false; contentView.addSubview(row)
-        NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 52), icon.heightAnchor.constraint(equalToConstant: 52), row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20), row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20), row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12), row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12)])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func prepareForReuse() { super.prepareForReuse(); iconState.reset(); icon.image = nil }
-    func update(_ row: NativeRow) {
-        name.text = row.title; price.text = row.badge; seller.text = row.detail
-        price.isHidden = row.badge?.isEmpty != false; seller.isHidden = row.detail.isEmpty
-        let request = row.icon.map { NativeIconRequest(url: $0, size: 52, scale: max(1, traitCollection.displayScale)) }
-        icon.image = iconState.update(request, load: NativeIconLoading.load) { [weak self] image in self?.icon.image = image } ?? UIImage(systemName: "app")
-    }
-}
-
-@MainActor
 final class NativeProduct: NativePage {
     private var prewarm: Task<Void, Never>?
     let package: AppStore.AppPackage
@@ -51,11 +17,8 @@ final class NativeProduct: NativePage {
         self.package = package; self.region = region
         accountID = AppStore.this.eligibleAccounts(for: region).first?.id
         super.init(model, title: package.software.name)
-        navigationItem.largeTitleDisplayMode = .never
     }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
+    override func appeared() {
         prewarm = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
             guard let self, let id = self.accountID,
@@ -66,8 +29,8 @@ final class NativeProduct: NativePage {
             }
         }
     }
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated); prewarm?.cancel(); prewarm = nil
+    override func disappeared() {
+        prewarm?.cancel(); prewarm = nil
     }
     override func rows() -> [NativeSection] {
         let accounts = AppStore.this.eligibleAccounts(for: region)
@@ -130,33 +93,28 @@ final class NativeHistory: NativePage {
         return formatter
     }
     let archive: AppPackageArchive
-    private var displayedVersionIDs: [String] = []
-    private var versionRowOffset = 0
     private static func dateBadge(for date: Date?) -> String? {
         guard let date else { return nil }
         let thisYear = Calendar(identifier: .gregorian).isDate(date, equalTo: Date(), toGranularity: .year)
         return dateFormatters[thisYear ? 0 : 1].string(from: date)
     }
-    init(_ model: AppModel, archive: AppPackageArchive) { self.archive = archive; super.init(model, title: "版本历史"); navigationItem.largeTitleDisplayMode = .never }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
+    init(_ model: AppModel, archive: AppPackageArchive) { self.archive = archive; super.init(model, title: "版本历史") }
+    override func appeared() {
         archive.loadHistory()
         reload()
-        for index in tableView.indexPathsForVisibleRows ?? [] { loadVersion(at: index) }
     }
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        if !(navigationController?.topViewController is NativeHistoryVersion) { archive.cancelHistoryLoading() }
+    override func disappeared() {
+        if !(route?.top is NativeHistoryVersion) { archive.cancelHistoryLoading() }
     }
     override func rows() -> [NativeSection] {
-        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [UIAction(title: "加载更多", image: UIImage(systemName: "list.bullet.below.rectangle")) { [weak self] _ in self?.archive.populateNextVersionItems() }, UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.archive.loadHistory(force: true) }]))
+        trailing = [PageTool("更多", "ellipsis", menu: [
+            PageAction("加载更多", "list.bullet.below.rectangle") { [weak self] in self?.archive.populateNextVersionItems() },
+            PageAction("刷新", "arrow.clockwise") { [weak self] in self?.archive.loadHistory(force: true) }
+        ])]
         var rows: [NativeRow] = []
         if let error = archive.error { rows.append(NativeRow(title: error, color: .systemOrange)) }
-        versionRowOffset = rows.count
-        displayedVersionIDs = archive.versionIdentifiers
         let metadata = archive.historyMetadata
-        for key in displayedVersionIDs {
+        for key in archive.versionIdentifiers {
             if let package = archive.package(for: key) {
                 rows.append(NativeRow(title: package.software.version, color: .systemBlue, action: { [weak self] in
                     guard let self else { return }
@@ -167,6 +125,7 @@ final class NativeHistory: NativePage {
             } else {
                 rows.append(NativeRow(title: key, detail: archive.metadataErrors[key] ?? "点按加载", action: { [weak self] in self?.archive.populateVersionItem(for: key, retry: true) }))
             }
+            rows[rows.count - 1].onDisplay = { [weak self] in self?.archive.populateVersionItem(for: key) }
         }
         rows += archive.publicVersions.map { entry in
             NativeRow(title: entry.displayVersion, color: .systemBlue, action: { [weak self] in
@@ -177,13 +136,6 @@ final class NativeHistory: NativePage {
         if archive.isLoadingIndex { return [.loading(.line, label: "正在加载历史版本", after: rows)] }
         if archive.canLoadEarlierVersions { rows.append(link("加载更早版本") { [weak self] in self?.archive.loadEarlierVersions() }) }
         return [NativeSection(rows: rows)]
-    }
-    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        loadVersion(at: indexPath)
-    }
-    private func loadVersion(at indexPath: IndexPath) {
-        let index = indexPath.row - versionRowOffset
-        if displayedVersionIDs.indices.contains(index) { archive.populateVersionItem(for: displayedVersionIDs[index]) }
     }
 }
 
@@ -198,18 +150,14 @@ private final class NativeHistoryVersion: NativePage {
         self.package = package
         self.versionID = versionID
         super.init(model, title: "版本 \(package.software.version)")
-        navigationItem.largeTitleDisplayMode = .never
     }
-    required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
+    override func appeared() {
         if archive.historyMetadata[versionID]?.releaseNotes == nil { archive.loadHistory() }
     }
 
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        if !(navigationController?.topViewController is NativeHistory) { archive.cancelHistoryLoading() }
+    override func disappeared() {
+        if !(route?.top is NativeHistory) { archive.cancelHistoryLoading() }
     }
 
     override func rows() -> [NativeSection] {
@@ -242,7 +190,7 @@ private final class NativeHistoryVersion: NativePage {
                 guard let self else { return }
                 archive.cancelHistoryLoading()
                 let request = try await Downloads.this.startDownload(for: package, accountID: accountID)
-                if navigationController?.topViewController === self { push(NativePackage(model, package: request)) }
+                if isCurrent { push(NativePackage(model, package: request)) }
             }
         }
     }
@@ -251,13 +199,11 @@ private final class NativeHistoryVersion: NativePage {
 @MainActor
 final class NativeAccounts: NativePage {
     init(_ model: AppModel) { super.init(model, title: "账户") }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in
+    override func prepare() {
+        trailing = [PageTool("添加账户", "plus") { [weak self] in
             guard let self else { return }
-            NativeAddAccount(model).presentSheet(from: self)
-        })
+            sheet(NativeAddAccount(model))
+        }]
     }
     override func rows() -> [NativeSection] {
         [NativeSection(title: "Apple ID", rows: AppStore.this.accounts.map { account in NativeRow(title: account.account.email, detail: ApplePackage.Configuration.countryCode(for: StoreProtocol.storefrontIdentifier(account.account.store)) ?? account.account.store, action: { [weak self] in guard let self else { return }; push(NativeAccountDetail(model, id: account.id)) }) })]
@@ -269,7 +215,6 @@ final class NativeAccountDetail: NativePage {
     let id: String
     private var rotationStatus = "轮换密码令牌"
     init(_ model: AppModel, id: String) { self.id = id; super.init(model, title: "账户详情") }
-    required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
         guard let user = AppStore.this.accounts.first(where: { $0.id == id }) else { return [] }
         return [NativeSection(rows: [
@@ -289,7 +234,7 @@ final class NativeAccountDetail: NativePage {
                 self?.confirm("删除账户？") { [weak self] in
                     guard let self else { return }
                     AppStore.this.delete(id: id)
-                    navigationController?.popViewController(animated: true)
+                    pop()
                 }
             }),
         ])]
@@ -320,25 +265,27 @@ final class NativeAccountDetail: NativePage {
     }
 
     private func presentVerification(for account: AppStore.UserAccount, session: ApplePackage.Authenticator?) {
-        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        guard isCurrent, modal == nil else { return }
         let page = NativeAddAccount(model, replacing: account, challengeSession: session) { [weak self] in
             self?.rotationStatus = "已更新"
             self?.reload()
         }
-        page.presentSheet(from: self)
+        sheet(page)
     }
 }
 
 @MainActor
 final class NativeAddAccount: NativePage {
-    private let email = UITextField()
-    private let password = UITextField()
-    private let code = UITextField()
+    @Published var email = ""
+    @Published var password = ""
+    @Published var code = ""
+    var lockedEmail: Bool { original != nil }
+    var close: (() -> Void)?
     private let original: AppStore.UserAccount?
     private let onSuccess: (() -> Void)?
     private var authenticator: ApplePackage.Authenticator?
-    private var needsCode: Bool
-    private var useSavedPassword: Bool
+    @Published private(set) var needsCode: Bool
+    @Published private(set) var useSavedPassword: Bool
 
     init(_ model: AppModel, replacing original: AppStore.UserAccount? = nil,
          challengeSession: ApplePackage.Authenticator? = nil, onSuccess: (() -> Void)? = nil) {
@@ -348,89 +295,31 @@ final class NativeAddAccount: NativePage {
         needsCode = challengeSession != nil
         useSavedPassword = challengeSession != nil
         super.init(model, title: original == nil ? "添加账户" : "轮换密码令牌")
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func presentSheet(from presenter: UIViewController) {
-        let navigation = UINavigationController(rootViewController: self)
-        navigation.modalPresentationStyle = .formSheet
-        if let sheet = navigation.sheetPresentationController {
-            // Start at UIKit's medium height and let it handle keyboard avoidance.
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
-            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
-        }
-        presenter.present(navigation, animated: true)
+        email = original?.id ?? ""
     }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        navigationItem.largeTitleDisplayMode = .never
-        email.placeholder = "邮箱（Apple ID）"; email.keyboardType = .emailAddress; email.textContentType = .username
-        password.placeholder = "密码"; password.isSecureTextEntry = true; password.textContentType = .password
-        code.placeholder = "验证码"; code.keyboardType = .numberPad; code.textContentType = .oneTimeCode
-        email.text = original?.id
-        email.isEnabled = original == nil
-        for field in [email, password, code] {
-            field.font = .preferredFont(forTextStyle: .body); field.adjustsFontForContentSizeCategory = true
-            field.autocapitalizationType = .none; field.autocorrectionType = .no
-            field.addAction(UIAction { [weak self] _ in self?.navigationItem.rightBarButtonItem?.isEnabled = !(self?.working ?? true) }, for: .editingChanged)
-        }
-        for field in [email, password] {
-            field.addAction(UIAction { [weak self] _ in
-                self?.resetVerification()
-            }, for: .editingChanged)
-        }
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "取消", primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "确认", primaryAction: UIAction { [weak self] _ in self?.authenticate() })
-    }
-    private var fields: [UITextField] {
-        var fields = [email]
-        if !useSavedPassword { fields.append(password) }
-        if needsCode { fields.append(code) }
-        return fields
-    }
-    override func rows() -> [NativeSection] {
-        var sections = [NativeSection(rows: Array(repeating: NativeRow(title: ""), count: fields.count))]
-        if !useSavedPassword {
-            sections.append(NativeSection(rows: [link(password.isSecureTextEntry ? "显示密码" : "隐藏密码") { [weak self] in
-                self?.password.isSecureTextEntry.toggle()
-                self?.reload()
-            }]))
-        }
-        if working { sections.append(NativeSection(rows: [NativeRow(title: "正在验证账户…")])) }
-        return sections
-    }
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard indexPath.section == 0 else { return super.tableView(tableView, cellForRowAt: indexPath) }
-        let cell = UITableViewCell(); cell.selectionStyle = .none
-        let field = fields[indexPath.row]
-        field.removeFromSuperview(); field.translatesAutoresizingMaskIntoConstraints = false; cell.contentView.addSubview(field)
-        NSLayoutConstraint.activate([field.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 18), field.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -18), field.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 16), field.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -16)])
-        return cell
-    }
-    private func resetVerification() {
+    func resetVerification() {
         authenticator = nil
         guard needsCode else { return }
         needsCode = false
         useSavedPassword = false
-        code.text = ""
+        code = ""
         reload()
     }
 
-    private func authenticate() {
-        let secret = useSavedPassword ? original?.account.password : password.text
-        guard !working, let emailText = email.text?.trimmingCharacters(in: .whitespacesAndNewlines), !emailText.isEmpty,
+    func authenticate() {
+        let secret = useSavedPassword ? original?.account.password : password
+        let emailText = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !working, !emailText.isEmpty,
               let secret, !secret.isEmpty else { return }
         var verificationCode = ""
         if needsCode {
-            guard let digits = ApplePackage.StoreVerificationCode.normalized(code.text ?? "") else {
+            guard let digits = ApplePackage.StoreVerificationCode.normalized(code) else {
                 alert("请输入 6 位数字验证码。")
                 return
             }
             verificationCode = digits
         }
-        view.endEditing(true)
         setAuthenticationInProgress(true)
         Task { [self] in
             defer { setAuthenticationInProgress(false) }
@@ -439,13 +328,13 @@ final class NativeAddAccount: NativePage {
                 if let authenticator { session = authenticator } else { session = try await AppStore.this.makeAuthenticationSession(); authenticator = session }
                 _ = try await AppStore.this.authenticate(email: emailText, password: secret, code: verificationCode,
                     using: session, replacing: original)
-                password.text = ""
-                code.text = ""
+                password = ""
+                code = ""
                 onSuccess?()
-                dismiss(animated: true)
+                close?()
             } catch ApplePackage.AuthenticationError.verificationCodeRequired {
                 needsCode = true
-                code.text = ""
+                code = ""
                 reload()
             } catch AppStore.AuthenticationError.serviceTemporarilyUnavailable(let status) {
                 alert(AppStore.AuthenticationError.serviceTemporarilyUnavailable(status).localizedDescription)
@@ -453,7 +342,7 @@ final class NativeAddAccount: NativePage {
                 if authenticator == nil {
                     logger.error("authentication setup failed: \(StoreDiagnostics.authenticationErrorSummary(error))")
                 }
-                if needsCode, StoreDiagnostics.isInvalidVerificationCode(error) { code.text = "" }
+                if needsCode, StoreDiagnostics.isInvalidVerificationCode(error) { code = "" }
                 else { resetVerification() }
                 alert(error.localizedDescription)
             }
@@ -462,13 +351,6 @@ final class NativeAddAccount: NativePage {
 
     private func setAuthenticationInProgress(_ inProgress: Bool) {
         working = inProgress
-        isModalInPresentation = inProgress
-        navigationController?.isModalInPresentation = inProgress
-        email.isEnabled = !inProgress && original == nil
-        password.isEnabled = !inProgress
-        code.isEnabled = !inProgress
-        navigationItem.rightBarButtonItem?.isEnabled = !inProgress
-        navigationItem.leftBarButtonItem?.isEnabled = !inProgress
         reload()
     }
 }
@@ -476,16 +358,12 @@ final class NativeAddAccount: NativePage {
 @MainActor
 final class NativeDownloads: NativePage {
     init(_ model: AppModel) { super.init(model, title: "下载") }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        let accounts = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle"), primaryAction: UIAction { [weak self] _ in
+    override func prepare() {
+        trailing = [PageTool("账户管理", "person.crop.circle") { [weak self] in
             guard let self else { return }
             push(NativeAccounts(model))
-        })
-        accounts.accessibilityLabel = "账户管理"
-        navigationItem.rightBarButtonItem = accounts
-        let add = UIAction(title: "通过 Bundle ID 下载", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+        }]
+        let add = PageAction("通过 Bundle ID 下载", "arrow.down.circle") { [weak self] in
             guard let self else { return }
             edit("Bundle ID") { [weak self] bundle in
                 guard let self else { return }
@@ -498,11 +376,11 @@ final class NativeDownloads: NativePage {
                 push(picker)
             }
         }
-        let library = UIAction(title: "安装包管理", image: UIImage(systemName: "shippingbox")) { [weak self] _ in
+        let library = PageAction("安装包管理", "shippingbox") { [weak self] in
             guard let self else { return }
             push(PackageLibrary(model, title: "安装包管理"))
         }
-        navigationItem.leftBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "plus"), menu: UIMenu(children: [add, library]))
+        leading = [PageTool("添加", "plus", menu: [add, library])]
     }
     override func rows() -> [NativeSection] {
         var sections: [NativeSection] = []
@@ -528,13 +406,12 @@ final class NativeDownloads: NativePage {
 final class NativePackage: NativePage {
     let package: PackageManifest
     init(_ model: AppModel, package: PackageManifest) { self.package = package; super.init(model, title: package.package.software.name) }
-    required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
         let app = package.package.software
         var controls: [NativeRow] = []
         if package.completed {
             controls = [
-                link("配对安装") { [weak self] in guard let self else { return }; let page = NativeInstall(model, package: package); page.present(from: self); page.start() },
+                link("配对安装") { [weak self] in guard let self else { return }; sheet(NativeInstall(model, package: package)) },
                 link("兼容安装") { [weak self] in self?.openInstaller() },
                 link("导出安装包 / AirDrop") { [weak self] in guard let self else { return }; share(package.targetLocation) },
                 link("查看安装包内容") { [weak self] in guard let self else { return }; push(NativeArchiveFiles(model, file: package.targetLocation)) },
@@ -544,92 +421,42 @@ final class NativePackage: NativePage {
         }
         let bytes = package.completed ? (try? FileManager.default.attributesOfItem(atPath: package.targetLocation.path)[.size] as? NSNumber)?.int64Value : nil
         let size = bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? (package.completed ? "未知" : "下载完成后可查看")
-        return [NativeSection(rows: [NativeRow(title: app.name, icon: URL(string: app.artworkUrl), badge: app.version, isDownload: true), NativeRow(title: "Bundle ID", detail: app.bundleID), NativeRow(title: "开发者", detail: app.sellerName), NativeRow(title: "大小", detail: size), NativeRow(title: package.state.error ?? package.state.status.title, detail: package.state.percent < 1 ? "\(Int(package.state.percent * 100))%" : "", progress: [.pending, .downloading, .paused].contains(package.state.status) ? package.state.percent : nil)]), NativeSection(rows: controls), NativeSection(title: "账户", rows: [NativeRow(title: package.account.account.email)]), NativeSection(rows: [NativeRow(title: "删除安装包", color: .systemRed, action: { [weak self] in guard let self else { return }; Downloads.this.delete(request: package); navigationController?.popViewController(animated: true) })])]
+        return [NativeSection(rows: [NativeRow(title: app.name, icon: URL(string: app.artworkUrl), badge: app.version, isDownload: true), NativeRow(title: "Bundle ID", detail: app.bundleID), NativeRow(title: "开发者", detail: app.sellerName), NativeRow(title: "大小", detail: size), NativeRow(title: package.state.error ?? package.state.status.title, detail: package.state.percent < 1 ? "\(Int(package.state.percent * 100))%" : "", progress: [.pending, .downloading, .paused].contains(package.state.status) ? package.state.percent : nil)]), NativeSection(rows: controls), NativeSection(title: "账户", rows: [NativeRow(title: package.account.account.email)]), NativeSection(rows: [NativeRow(title: "删除安装包", color: .systemRed, action: { [weak self] in guard let self else { return }; Downloads.this.delete(request: package); pop() })])]
     }
     private func openInstaller() {
         run { [self] in
             let installer = try await Installer(archive: package.package, path: package.targetLocation)
-            guard view.window != nil, navigationController?.topViewController === self else { installer.destroy(); return }
+            guard isCurrent else { installer.destroy(); return }
             push(NativeCompatibleInstall(model, installer: installer, package: package))
         }
     }
 }
 
 @MainActor
-final class NativeInstall: UIViewController, NativeSheetContent {
-    private let model: AppModel
-    private let package: PackageManifest
-    private let status = UILabel()
-    private let progress = UIProgressView(progressViewStyle: .default)
-    private let percent = UILabel()
-    private let backgroundNotice = UILabel()
-    private let retry = UIButton(type: .system)
-    private let stack = UIStackView()
-    private let scroll = UIScrollView()
-    var sheetScrollView: UIScrollView { scroll }
-    var sheetContentHeight: CGFloat {
-        stack.systemLayoutSizeFitting(CGSize(width: scroll.frameLayoutGuide.layoutFrame.width, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-    }
-    private var working = false
+final class NativeInstall: NativePage {
+    let package: PackageManifest
+    @Published var status = "正在连接设备…"
+    @Published var progress = 0.0
+    @Published var failed = false
     init(_ model: AppModel, package: PackageManifest) {
-        self.model = model; self.package = package
-        super.init(nibName: nil, bundle: nil)
-        title = "配对安装"
+        self.package = package
+        super.init(model, title: "配对安装")
     }
-    required init?(coder: NSCoder) { fatalError() }
-    func present(from owner: UIViewController) {
-        let nav = NativeFittingNavigation(root: self)
-        owner.present(nav, animated: true)
-    }
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .systemBackground
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
-        status.font = .preferredFont(forTextStyle: .body); status.numberOfLines = 0
-        percent.font = .preferredFont(forTextStyle: .caption1); percent.textColor = .secondaryLabel
-        backgroundNotice.font = .preferredFont(forTextStyle: .footnote)
-        backgroundNotice.textColor = .secondaryLabel; backgroundNotice.numberOfLines = 0; backgroundNotice.isHidden = true
-        for label in [status, percent, backgroundNotice] { label.adjustsFontForContentSizeCategory = true }
-        progress.accessibilityLabel = "安装进度"
-        retry.setTitle("重试", for: .normal)
-        retry.addAction(UIAction { [weak self] _ in self?.start() }, for: .touchUpInside)
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scroll)
-        stack.axis = .vertical; stack.spacing = 12
-        for item in [status, progress, percent, backgroundNotice, retry] { stack.addArrangedSubview(item) }
-        stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20), scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16), scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor), stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
-        ])
-    }
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        (navigationController as? NativeFittingNavigation)?.updateContentSize()
-    }
+    override func prepare() { start() }
     func start() {
         guard !working else { return }
-        loadViewIfNeeded(); working = true
-        navigationController?.isModalInPresentation = true
-        retry.isHidden = true; navigationItem.rightBarButtonItem?.isEnabled = false
-        status.text = "正在连接设备…"; progress.setProgress(0, animated: false); percent.isHidden = false; percent.text = "0%"
-        backgroundNotice.isHidden = true
-        Task { [self] in
+        failed = false
+        status = "正在连接设备…"
+        progress = 0
+        run { [self] in
             do {
                 try await model.installPackage(package) { [weak self] stage, value in
-                    guard let self, self.working else { return }
-                    self.status.text = stage
-                    self.progress.setProgress(Float(min(1, max(0, value))), animated: true)
-                    self.percent.text = "\(Int(min(1, max(0, value)) * 100))%"
-                    self.backgroundNotice.text = self.model.installationBackgroundNotice
-                    self.backgroundNotice.isHidden = self.model.installationBackgroundNotice == nil
+                    self?.status = stage
+                    self?.progress = min(1, max(0, value))
                 }
-                status.text = "安装完成"; progress.setProgress(1, animated: true); percent.isHidden = true
-            } catch { status.text = error.localizedDescription; retry.isHidden = false }
-            working = false; navigationController?.isModalInPresentation = false; navigationItem.rightBarButtonItem?.isEnabled = true
-            backgroundNotice.isHidden = true
+                status = "安装完成"
+                progress = 1
+            } catch { status = error.localizedDescription; failed = true }
         }
     }
 }
@@ -649,9 +476,7 @@ final class NativeCompatibleInstall: NativePage {
         self.package = package
         super.init(model, title: "兼容安装")
     }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad()
+    override func prepare() {
         installer.onStatusChange = { [weak self] in self?.updateBackgroundExecution() }
         foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
@@ -672,9 +497,8 @@ final class NativeCompatibleInstall: NativePage {
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
     }
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        if isMovingFromParent {
+    override func disappeared() {
+        if route?.path.contains(self) != true {
             logger.info("Compatible install [\(installer.id)]: leaving installation page, stage=\(installer.diagnosticStatus)")
             installer.onStatusChange = nil
             backgroundExecution.finish(success: false)
@@ -708,17 +532,17 @@ final class NativeCompatibleInstall: NativePage {
                 logger.info("Local install [\(installer.id)]: HTTP loopback preflight succeeded")
             } catch {
                 logger.error("Local install [\(installer.id)]: loopback preflight failed: \(DiagnosticLog.errorDetails(error))")
-                guard view.window != nil, navigationController?.topViewController === self else { return }
+                guard isCurrent else { return }
                 let error = error as NSError
                 throw NSError(domain: "ssstore.install", code: error.code, userInfo: [NSLocalizedDescriptionKey: "本机安装服务连接失败（\(error.code)）：\(error.localizedDescription)"])
             }
-            guard view.window != nil, navigationController?.topViewController === self else { return }
+            guard isCurrent else { return }
             do { try await installer.checkCompatibleManifest() }
             catch {
-                guard view.window != nil, navigationController?.topViewController === self else { return }
+                guard isCurrent else { return }
                 throw error
             }
-            guard view.window != nil, navigationController?.topViewController === self else { return }
+            guard isCurrent else { return }
             installer.prepareForAttempt()
             verifyingInstallation = false
             waitingForBackground = true
@@ -748,7 +572,7 @@ final class NativeCompatibleInstall: NativePage {
     }
     private func openInstallationPage() {
         waitingForBackground = false
-        guard view.window != nil, navigationController?.topViewController === self else {
+        guard isCurrent else {
             backgroundExecution.finish(success: false)
             return
         }
@@ -792,17 +616,17 @@ final class AccountDownloads: NativeSearchPage {
     var accountID = ""
     private var onlyUninstalled = false
     override func rows() -> [NativeSection] {
-        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: onlyUninstalled ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"), primaryAction: UIAction(title: "仅显示未安装") { [weak self] _ in
+        trailing = [PageTool("仅显示未安装", onlyUninstalled ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") { [weak self] in
             self?.onlyUninstalled.toggle()
             self?.reload()
-        })
+        }]
         let installed = Set(model.records.map(\.id)).union(model.ignoredApps.bundleIDs)
         let items = Downloads.this.manifests.filter {
             let app = $0.package.software
             return $0.account.id == accountID && (!onlyUninstalled || !installed.contains(app.bundleID)) &&
                 (query.isEmpty || app.name.localizedCaseInsensitiveContains(query) || app.bundleID.localizedCaseInsensitiveContains(query))
         }.sorted { $0.creation > $1.creation }
-        contentUnavailableConfiguration = items.isEmpty ? UIContentUnavailableConfiguration.emptyState("暂无下载记录", symbol: "arrow.down.circle") : nil
+        empty = items.isEmpty ? ("暂无下载记录", "arrow.down.circle") : nil
         return [NativeSection(rows: items.map { item in
             NativeRow(title: item.package.software.name, detail: item.state.status.title, icon: URL(string: item.package.software.artworkUrl),
                       action: { [weak self] in guard let self else { return }; push(NativePackage(model, package: item)) },

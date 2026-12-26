@@ -14,18 +14,15 @@ final class NativeChoices: NativeSearchPage {
     var icons: [String: URL] = [:]
     var compact = false
     init(_ model: AppModel, title: String, items: [(String, String)], select: @escaping (String) -> Void) { self.items = items; self.select = select; super.init(model, title: title) }
-    required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
-        [NativeSection(rows: items.filter { query.isEmpty || $0.1.localizedCaseInsensitiveContains(query) || $0.0.localizedCaseInsensitiveContains(query) }.map { key, title in NativeRow(title: title, icon: icons[key], action: { [weak self] in guard let self else { return }; select(key); navigationController?.popViewController(animated: true) }, compact: compact) })]
+        [NativeSection(rows: items.filter { query.isEmpty || $0.1.localizedCaseInsensitiveContains(query) || $0.0.localizedCaseInsensitiveContains(query) }.map { key, title in NativeRow(title: title, icon: icons[key], action: { [weak self] in guard let self else { return }; select(key); pop() }, compact: compact) })]
     }
 }
 
 @MainActor
 final class NativeSettings: NativePage, UIDocumentPickerDelegate {
     init(_ model: AppModel) { super.init(model, title: "设置") }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
+    override func appeared() {
         if model.pairingConnection == .builtIn {
             Task { [weak self] in await self?.model.pairingLoopback.refreshStatus() }
         }
@@ -123,13 +120,9 @@ final class NativeIgnored: NativePage {
     private var ids: [String] = []
     private var refreshedInventory = false
     init(_ model: AppModel) { super.init(model, title: "已忽略应用") }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in self?.refreshInventory() })
+    override func prepare() {
     }
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
+    override func appeared() {
         if !refreshedInventory { refreshInventory() }
     }
     private func refreshInventory() {
@@ -139,36 +132,28 @@ final class NativeIgnored: NativePage {
     }
     override func rows() -> [NativeSection] {
         ids = model.ignoredApps.visibleBundleIDs.sorted()
+        trailing = [PageTool("刷新", "arrow.clockwise", enabled: !working && !model.busy && model.hasPairing) { [weak self] in
+            self?.refreshInventory()
+        }]
         if working, ids.isEmpty {
             return [.loading(.app, label: "正在读取已忽略应用")]
         }
         if ids.isEmpty { return [NativeSection(rows: [NativeRow(title: "暂无已忽略应用", color: .secondaryLabel)])] }
-        return [NativeSection(rows: ids.map { id in NativeRow(title: model.ignoredApps.names[id] ?? id, detail: id, icon: model.localIconURL(for: model.ignoredApps.application(for: id)) ?? model.ignoredApps.iconURLs?[id], compact: true) })]
-    }
-    override func reload() {
-        guard isViewLoaded else { return }
-        navigationItem.rightBarButtonItem?.isEnabled = !working && !model.busy && model.hasPairing
-        super.reload()
-    }
-    override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard !working, !model.busy, ids.indices.contains(indexPath.row) else { return nil }
-        let id = ids[indexPath.row]
-        let restore = UIContextualAction(style: .normal, title: "恢复") { [weak self] _, _, completion in
-            guard let self else { completion(false); return }
-            model.restoreApp(id)
-            completion(model.ignoredApps.names[id] == nil)
-        }
-        restore.backgroundColor = .systemGreen
-        return UISwipeActionsConfiguration(actions: [restore])
+        return [NativeSection(rows: ids.map { id in
+            NativeRow(title: model.ignoredApps.names[id] ?? id, detail: id,
+                      icon: model.localIconURL(for: model.ignoredApps.application(for: id)) ?? model.ignoredApps.iconURLs?[id],
+                      delete: working || model.busy ? nil : { [weak self] in self?.model.restoreApp(id) },
+                      deleteTitle: "恢复", compact: true)
+        })]
     }
 }
+
 @MainActor
 final class NativePairing: NativePage, UIDocumentPickerDelegate {
     private var observation: AnyCancellable?
     init(_ model: AppModel) { super.init(model, title: "配对") }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad(); observation = model.pairingController.objectWillChange.sink { [weak self] _ in self?.scheduleReload() }
+    override func prepare() {
+        observation = model.pairingController.objectWillChange.sink { [weak self] _ in self?.scheduleReload() }
     }
     override func rows() -> [NativeSection] {
         let controller = model.pairingController
@@ -205,84 +190,12 @@ final class NativePairing: NativePage, UIDocumentPickerDelegate {
 class NativeText: NativePage {
     let text: String
     init(_ model: AppModel, title: String, text: String) { self.text = text; super.init(model, title: title) }
-    required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] { [NativeSection(rows: [NativeRow(title: text, action: { [weak self] in UIPasteboard.general.string = self?.text })])] }
 }
 @MainActor
-final class NativeLogs: UIViewController, NativeSheetContent, UITextViewDelegate {
-    private let textView = UITextView()
-    private var observer: NSObjectProtocol?
-    private var updateTask: Task<Void, Never>?
-    private var feedbackTask: Task<Void, Never>?
-    private var renderedRevision: UInt64?
-    private var didScrollToLatest = false
-    var sheetScrollView: UIScrollView { textView }
-    var sheetContentHeight: CGFloat { textView.contentSize.height }
-    init(_ model: AppModel) { super.init(nibName: nil, bundle: nil); title = "日志" }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
-        textView.backgroundColor = .clear
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.delegate = self
-        textView.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
-        textView.adjustsFontForContentSizeCategory = true
-        textView.textColor = .label
-        textView.textContainer.lineFragmentPadding = 0
-        textView.textContainerInset = UIEdgeInsets(top: 16, left: 20, bottom: 20, right: 20)
-        textView.alwaysBounceVertical = true
-        textView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(textView)
-        NSLayoutConstraint.activate([
-            textView.topAnchor.constraint(equalTo: view.topAnchor), textView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            textView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            textView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-        ])
-        let copy = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction: UIAction(title: "复制日志") { [weak self] _ in self?.copyLogs() })
-        copy.accessibilityLabel = "复制日志"
-        let filter = UIBarButtonItem(image: UIImage(systemName: "line.3.horizontal.decrease.circle"), menu: UIMenu(children:
-            ["全部", "错误与警告", "账户", "下载", "安装", "回环"].map { title in
-                UIAction(title: title) { [weak self] _ in
-                    self?.logFilter = title
-                    self?.title = title == "全部" ? "日志" : title
-                    self?.renderedRevision = nil
-                    self?.textView.selectedRange = NSRange(location: 0, length: 0)
-                    self?.refresh()
-                }
-            }))
-        navigationItem.rightBarButtonItems = [copy, filter]
-        observer = NotificationCenter.default.addObserver(forName: LogManager.didChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.scheduleRefresh() }
-        }
-    }
-    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); refresh() }
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if !didScrollToLatest {
-            didScrollToLatest = true
-            textView.scrollRangeToVisible(NSRange(location: (textView.text as NSString).length, length: 0))
-        }
-    }
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        (navigationController as? NativeFittingNavigation)?.updateContentSize()
-    }
-    deinit {
-        updateTask?.cancel(); feedbackTask?.cancel()
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-    }
-    private func scheduleRefresh() {
-        guard viewIfLoaded?.window != nil, updateTask == nil else { return }
-        updateTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            self?.updateTask = nil
-            self?.refresh()
-        }
-    }
-    private var logFilter = "全部"
+final class NativeLogs: NativePage {
+    @Published var logFilter = "全部"
+    init(_ model: AppModel) { super.init(model, title: "日志") }
     private func report(_ messages: [String]) -> String {
         let keywords = ["错误与警告": ["[error]", "[warning]", "[critical]"], "账户": ["auth ", "authentication"],
                         "下载": ["download"], "安装": ["install"], "回环": ["loopback"]]
@@ -295,44 +208,13 @@ final class NativeLogs: UIViewController, NativeSheetContent, UITextViewDelegate
             system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
             device: UIDevice.current.model, capacity: LogManager.maxMessages)
     }
-    private func refresh() {
-        guard isViewLoaded, textView.selectedRange.length == 0 else { return }
-        let snapshot = LogManager.shared.snapshot()
-        guard renderedRevision != snapshot.revision else { return }
-        let oldOffset = textView.contentOffset
-        let nearBottom = oldOffset.y + textView.bounds.height >= textView.contentSize.height + textView.adjustedContentInset.bottom - 24
-        let firstRender = renderedRevision == nil
-        renderedRevision = snapshot.revision
-        textView.text = report(snapshot.messages)
-        textView.layoutIfNeeded()
-        if firstRender || nearBottom {
-            textView.scrollRangeToVisible(NSRange(location: (textView.text as NSString).length, length: 0))
-        } else { textView.setContentOffset(oldOffset, animated: false) }
-        (navigationController as? NativeFittingNavigation)?.updateContentSize()
-    }
-    func textViewDidChangeSelection(_ textView: UITextView) {
-        if textView.selectedRange.length == 0 { scheduleRefresh() }
-    }
-    private func copyLogs() {
-        // Always take a new snapshot, even while the user is selecting older text.
-        UIPasteboard.general.string = report(LogManager.shared.getMessages())
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        UIAccessibility.post(notification: .announcement, argument: "已复制日志")
-        navigationItem.rightBarButtonItem?.image = UIImage(systemName: "checkmark")
-        feedbackTask?.cancel()
-        feedbackTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            self?.navigationItem.rightBarButtonItem?.image = UIImage(systemName: "doc.on.doc")
-        }
-    }
+    func snapshot() -> String { report(LogManager.shared.getMessages()) }
 }
 
 @MainActor
 final class NativeData: NativeSearchPage {
     let bundle: String?
     init(_ model: AppModel, bundle: String? = nil) { self.bundle = bundle; super.init(model, title: bundle == nil ? "数据" : "应用数据") }
-    required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
         InspectionOperation.groups.compactMap { group in
             let items = InspectionOperation.menu.filter { $0.group == group && (bundle == nil || $0.requiresApp) && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.service.localizedCaseInsensitiveContains(query)) }
@@ -350,8 +232,7 @@ final class NativeInspection: NativePage {
     var result: InspectionResult?
     var report: URL?
     var failure: String?
-    init(_ model: AppModel, operation: InspectionOperation, bundle: String = "", path: String = "/", source: String? = nil) { self.operation = operation; self.bundle = bundle; self.path = path; self.source = source; super.init(model, title: operation.title); navigationItem.largeTitleDisplayMode = .never }
-    required init?(coder: NSCoder) { fatalError() }
+    init(_ model: AppModel, operation: InspectionOperation, bundle: String = "", path: String = "/", source: String? = nil) { self.operation = operation; self.bundle = bundle; self.path = path; self.source = source; super.init(model, title: operation.title) }
     override func rows() -> [NativeSection] {
         var controls: [NativeRow] = []
         if !operation.note.isEmpty { controls.append(NativeRow(title: operation.note)) }
@@ -435,7 +316,6 @@ final class NativeValues: NativePage {
         self.installedBundleID = installedBundleID
         super.init(model, title: title)
     }
-    required init?(coder: NSCoder) { fatalError() }
     override func rows() -> [NativeSection] {
         var sections: [NativeSection] = []
         if sourceKey == "CFBundlePrimaryIcon", let installedBundleID {
@@ -482,9 +362,7 @@ final class NativeArchiveFiles: NativeSearchPage {
     let prefix: String
     var entries: [Entry] = []
     init(_ model: AppModel, file: URL, prefix: String = "", entries: [Entry] = []) { self.file = file; self.prefix = prefix; self.entries = entries; super.init(model, title: "安装包内容") }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad()
+    override func prepare() {
         if entries.isEmpty {
             run { [self] in
                 entries = try await Task.detached(priority: .userInitiated) { [file] in
@@ -525,9 +403,7 @@ final class NativeExtractedFile: NativePage {
     private var size: Int64?
     private var plist: String?
     init(_ model: AppModel, file: URL) { self.file = file; super.init(model, title: file.lastPathComponent) }
-    required init?(coder: NSCoder) { fatalError() }
-    override func viewDidLoad() {
-        super.viewDidLoad()
+    override func prepare() {
         run { [self] in
             (size, plist) = await Task.detached(priority: .userInitiated) { [file] in
                 let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)

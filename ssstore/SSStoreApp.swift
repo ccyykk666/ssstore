@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import UpdateCore
 
@@ -18,10 +19,13 @@ final class SSStoreApplication: AppDelegate {
 @MainActor
 final class SSStoreSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private(set) var tabs: NativeTabs?
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = NativeTabs(model: AppModel())
+        let tabs = NativeTabs(model: AppModel())
+        self.tabs = tabs
+        window.rootViewController = UIHostingController(rootView: StoreTabs(tabs: tabs))
         self.window = window
         window.makeKeyAndVisible()
         if let url = connectionOptions.urlContexts.first?.url { open(url) }
@@ -32,11 +36,11 @@ final class SSStoreSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func open(_ url: URL) {
         if url.scheme == "ssstore", url.host == "library",
            let target = StoreDestination(rawValue: url.lastPathComponent), target != .refresh {
-            (window?.rootViewController as? NativeTabs)?.navigate(target)
+            tabs?.navigate(target)
             return
         }
         guard let link = AppStoreLink(url: url) else { return }
-        (window?.rootViewController as? NativeTabs)?.openStoreLink(link)
+        tabs?.openStoreLink(link)
     }
     func sceneWillResignActive(_ scene: UIScene) {
         (UIApplication.shared.delegate as? AppDelegate)?.applicationWillResignActive(UIApplication.shared)
@@ -45,7 +49,7 @@ final class SSStoreSceneDelegate: UIResponder, UIWindowSceneDelegate {
         (UIApplication.shared.delegate as? AppDelegate)?.applicationWillEnterForeground(UIApplication.shared)
     }
     func sceneDidBecomeActive(_ scene: UIScene) {
-        (window?.rootViewController as? NativeTabs)?.model.resumeInstallRefreshes()
+        tabs?.model.resumeInstallRefreshes()
     }
     func sceneDidEnterBackground(_ scene: UIScene) { StoreRuntime.releaseTransientMemory() }
 }

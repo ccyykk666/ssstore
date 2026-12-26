@@ -14,15 +14,12 @@ final class NativeManifestService: NativePage {
         (try? InstallerManifestService.endpoint()) == InstallerManifestService.legacyPublicEndpoint
     }
     init(_ model: AppModel) { super.init(model, title: "安装清单服务") }
-    required init?(coder: NSCoder) { fatalError() }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
+    override func appeared() {
         refreshCredentialStatus()
     }
 
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
+    override func disappeared() {
         cancelCredentialLookup()
     }
 
@@ -174,11 +171,11 @@ final class NativeManifestService: NativePage {
             do {
                 try await InstallerManifestService.probe()
                 guard InstallerManifestService.displayAddress == address,
-                      view.window != nil, navigationController?.topViewController === self else { return }
+                      isCurrent else { return }
                 probeStatus = "连接正常，安装清单有效。"
             } catch {
                 guard InstallerManifestService.displayAddress == address,
-                      view.window != nil, navigationController?.topViewController === self else { return }
+                      isCurrent else { return }
                 probeStatus = "连接失败：\(error.localizedDescription)"
             }
         }

@@ -106,13 +106,12 @@ struct IPAFile: Sendable {
 final class PackageLibrary: NativeSearchPage, UIDocumentPickerDelegate {
     private var items: [IPAFile] = []
     private var rejected = 0
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in
+    override func prepare() {
+        trailing = [PageTool("导入安装包", "plus") { [weak self] in
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType(filenameExtension: "ipa") ?? .data])
             picker.delegate = self
             self?.present(picker, animated: true)
-        })
+        }]
         loadFiles()
     }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -131,7 +130,7 @@ final class PackageLibrary: NativeSearchPage, UIDocumentPickerDelegate {
             }.value
             items = result.0
             rejected = result.1
-            if let file = items.first(where: { $0.url == result.2 }), navigationController?.topViewController === self { showFile(file) }
+            if let file = items.first(where: { $0.url == result.2 }), isCurrent { showFile(file) }
         }
     }
     private func showFile(_ file: IPAFile) {
@@ -141,9 +140,9 @@ final class PackageLibrary: NativeSearchPage, UIDocumentPickerDelegate {
         push(page)
     }
     override func rows() -> [NativeSection] {
-        navigationItem.rightBarButtonItem?.isEnabled = !working
+        if !trailing.isEmpty { trailing[0].enabled = !working }
         if working && items.isEmpty {
-            contentUnavailableConfiguration = nil
+            empty = nil
             return [.loading(.detail, label: "读取安装包")]
         }
         let groups = Dictionary(grouping: items.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.bundle.localizedCaseInsensitiveContains(query) }, by: \.bundle)
@@ -162,7 +161,7 @@ final class PackageLibrary: NativeSearchPage, UIDocumentPickerDelegate {
             })
         }
         if rejected > 0 { sections.append(NativeSection(rows: [NativeRow(title: "\(rejected) 个安装包无法读取", color: .systemOrange)])) }
-        contentUnavailableConfiguration = sections.isEmpty ? UIContentUnavailableConfiguration.emptyState(query.isEmpty ? "暂无安装包" : "未找到安装包", symbol: query.isEmpty ? "shippingbox" : "magnifyingglass") : nil
+        empty = sections.isEmpty ? (query.isEmpty ? "暂无安装包" : "未找到安装包", query.isEmpty ? "shippingbox" : "magnifyingglass") : nil
         return sections
     }
 }
@@ -246,8 +245,7 @@ final class PackageDetails: NativePage {
 @MainActor
 final class StorageBreakdown: NativePage {
     private var sizes: [(String, Int64)] = []
-    override func viewDidLoad() {
-        super.viewDidLoad()
+    override func prepare() {
         run { [self] in await measure() }
     }
 

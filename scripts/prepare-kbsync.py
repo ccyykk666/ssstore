@@ -7,6 +7,9 @@ import shutil
 import struct
 import subprocess
 import urllib.request
+import urllib.error
+import time
+from http.client import IncompleteRead
 import zlib
 import xml.etree.ElementTree as ET
 
@@ -27,15 +30,38 @@ def cached_asset(spec):
     return path.exists() and verified(path.read_bytes(), spec["strippedSize"], spec["strippedSha256"])
 
 
+def fetch_asset(request, limit, byte_range=None):
+    """Bound build-time GETs. Retry transient failures, never invalid ranges or hashes."""
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                if byte_range is not None:
+                    expected = f"bytes {byte_range}/"
+                    if response.status != 206 or not response.headers.get("Content-Range", "").startswith(expected):
+                        raise ValueError("Apple server did not honor the requested asset range")
+                data = response.read(limit + 1)
+                if len(data) > limit:
+                    raise ValueError("Oversized build asset")
+                if byte_range is not None and len(data) != limit:
+                    raise IncompleteRead(data, limit - len(data))
+                return data
+        except urllib.error.HTTPError as error:
+            error.close()
+            if attempt == 2 or error.code not in (502, 503, 504) or error.headers.get("Retry-After"):
+                raise
+        except urllib.error.URLError as error:
+            if attempt == 2 or not isinstance(error.reason, (TimeoutError, ConnectionError)):
+                raise
+        except (IncompleteRead, TimeoutError, ConnectionError):
+            if attempt == 2:
+                raise
+        time.sleep(2 ** attempt)
+
+
 def get_range(start, end):
-    request = urllib.request.Request(UPDATE, headers={"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        if response.status != 206 or not response.headers.get("Content-Range", "").startswith(f"bytes {start}-{end}/"):
-            raise ValueError("Apple server did not honor the requested asset range")
-        data = response.read(end - start + 2)
-    if len(data) != end - start + 1:
-        raise ValueError("Incomplete or oversized Apple asset range")
-    return data
+    span = f"{start}-{end}"
+    request = urllib.request.Request(UPDATE, headers={"Range": "bytes=" + span, "Accept-Encoding": "identity"})
+    return fetch_asset(request, end - start + 1, span)
 
 
 def payload_extent():
@@ -165,8 +191,7 @@ def main():
             return hashlib.sha1(f"blob {len(value)}\0".encode() + value).hexdigest()
         if digest(data) != entry["sha"]:
             url = f'https://raw.githubusercontent.com/{MANIFEST["repository"]}/{MANIFEST["revision"]}/{relative}'
-            with urllib.request.urlopen(url, timeout=60) as response:
-                data = response.read()
+            data = fetch_asset(url, 64 << 20)
             if digest(data) != entry["sha"]:
                 raise ValueError("Upstream source integrity check failed")
             target.write_bytes(data)
