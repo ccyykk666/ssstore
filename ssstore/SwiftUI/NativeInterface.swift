@@ -393,31 +393,6 @@ struct StoreScreen: View {
     }
 }
 
-private struct ProductDescription: View {
-    static let limit = 6
-    let text: String
-    @State private var expanded = false
-    @State private var clipped = false
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(text).lineLimit(expanded ? nil : Self.limit)
-                .fixedSize(horizontal: false, vertical: true)
-                .background {
-                    GeometryReader { box in
-                        Text(text).fixedSize(horizontal: false, vertical: true)
-                            .onGeometryChange(for: Bool.self) { $0.size.height > box.size.height + 1 } action: {
-                                if !expanded { clipped = $0 }
-                            }.hidden()
-                    }
-                }
-            if clipped || expanded {
-                Button(expanded ? "收起" : "更多") { withAnimation { expanded.toggle() } }
-                    .buttonStyle(.borderless).frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-    }
-}
-
 private struct StoreIcon: View {
     let url: URL
     let side: CGFloat

@@ -21,6 +21,7 @@ CHECK_INPUTS = {
     ),
     "native_sheet": (
         "ssstore/SwiftUI/NativeInterface.swift",
+        "ssstore/SwiftUI/ProductDescription.swift",
         "ssstore/SwiftUI/StoreNavigation.swift",
         "ssstore/SwiftUI/StoreTabs.swift",
         "tests/native-sheet/",
