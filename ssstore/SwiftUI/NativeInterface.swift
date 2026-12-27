@@ -306,13 +306,7 @@ struct StoreScreen: View {
     var isSheet = false
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric private var estimatedRow: CGFloat = 44
-    @ScaledMetric(relativeTo: .body) private var productBottomSpacing: CGFloat = 12
     private var root: Bool { page === route.root }
-    private var bottomContentMargin: CGFloat {
-        if page is NativeApps { return 76 }
-        if page is NativeProduct || page is NativeSharedProduct { return productBottomSpacing }
-        return 0
-    }
 
     var body: some View {
         content
@@ -378,15 +372,14 @@ struct StoreScreen: View {
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
-            .contentMargins(.bottom, bottomContentMargin, for: .scrollContent)
             .overlay {
                 if let (text, symbol) = page.empty { ContentUnavailableView(text, systemImage: symbol) }
             }
-            .overlay(alignment: .bottomTrailing) {
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
                 if page is NativeApps, !page.searching {
                     RefreshControl(refreshing: page.model.isRefreshingApps, completed: page.model.refreshCompleted,
                                    disabled: page.model.busy) { Task { await page.model.refreshApps() } }
-                        .padding(.trailing, 26).padding(.bottom, 12)
+                        .padding(.trailing, 26).padding(.bottom)
                 }
             }
         }
