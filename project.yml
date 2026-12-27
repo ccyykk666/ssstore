@@ -39,8 +39,8 @@ settings:
     SWIFT_VERSION: "5.9"
     CLANG_ENABLE_MODULES: YES
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    MARKETING_VERSION: "0.45.0"
-    CURRENT_PROJECT_VERSION: "141"
+    MARKETING_VERSION: "0.46.0"
+    CURRENT_PROJECT_VERSION: "142"
   configs:
     Release:
       # Keep crash symbols in a separate dSYM instead of shipping the executable's
@@ -80,6 +80,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations: {}
+        NSPhotoLibraryAddUsageDescription: 用于将你选择的应用图标保存到照片。
         NSLocalNetworkUsageDescription: 用于发现配对主机、读取设备信息及在本机安装应用。
         NSBonjourServices: [_remotepairing-pairable-host._tcp, _remotepairing._tcp]
         UIBackgroundModes: [processing, audio]

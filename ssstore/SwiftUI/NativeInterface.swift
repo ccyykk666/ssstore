@@ -32,6 +32,8 @@ struct NativeRow {
 
     var onDisplay: (() -> Void)?
     var displayKey: String?
+    var copyValue: String?
+    var alternateIcon: AlternateIconRequest?
 }
 
 private struct NativeMetrics: View {
@@ -441,8 +443,20 @@ private struct StoreRow: View {
             ProductDescription(text: row.title).id(row.title)
         } else if let toggle = row.toggle {
             Toggle(row.title, isOn: Binding(get: { toggle.value }, set: { toggle.change($0) }))
-        } else if let action = row.action {
+        } else if let icon = row.alternateIcon {
+            HStack(spacing: 14) {
+                AlternateIconThumbnail(request: icon).id(icon.names)
+                rowContent
+            }
+        } else { rowContent }
+    }
+    @ViewBuilder private var rowContent: some View {
+        if let action = row.action {
             Button(action: action) { label }.buttonStyle(.plain)
+        } else if let value = row.copyValue {
+            label.contextMenu {
+                Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = value }
+            }
         } else { label.textSelection(.enabled) }
     }
     private var label: some View {

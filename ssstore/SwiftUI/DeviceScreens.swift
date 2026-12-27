@@ -157,7 +157,7 @@ final class NativePairing: NativePage, UIDocumentPickerDelegate {
         let controller = model.pairingController
         var rows = [NativeRow(title: "状态", detail: model.hasPairing ? "已配对" : "未配对")]
         if controller.isActive || controller.phase == .failed { rows.append(NativeRow(title: controller.status)) }
-        if let pin = controller.pin { rows.append(link("配对码：\(pin)") { UIPasteboard.general.string = pin }) }
+        if let pin = controller.pin { rows.append(NativeRow(title: "配对码：\(pin)", color: .systemBlue, copyValue: pin)) }
         if controller.isActive { rows.append(link("停止配对") { controller.cancel() }) }
         else { rows.append(link(model.hasPairing ? "重新配对" : "创建配对") { [weak self] in self?.model.createPairingOnDevice() }) }
         rows.append(link("导入配对文件") { [weak self] in guard let self else { return }; let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true); picker.delegate = self; present(picker, animated: true) })
@@ -188,7 +188,7 @@ final class NativePairing: NativePage, UIDocumentPickerDelegate {
 class NativeText: NativePage {
     let text: String
     init(_ model: AppModel, title: String, text: String) { self.text = text; super.init(model, title: title) }
-    override func rows() -> [NativeSection] { [NativeSection(rows: [NativeRow(title: text, action: { [weak self] in UIPasteboard.general.string = self?.text })])] }
+    override func rows() -> [NativeSection] { [NativeSection(rows: [NativeRow(title: text, copyValue: text)])] }
 }
 @MainActor
 final class NativeLogs: NativePage {
@@ -307,6 +307,13 @@ final class NativeValues: NativePage {
     let value: InspectionValue
     let sourceKey: String?
     let installedBundleID: String?
+    private lazy var iconReader: AlternateIconReader? = {
+        guard let installedBundleID, let key = sourceKey?.split(separator: "~").first,
+              key == "CFBundleAlternateIcons" || key == "CFBundleIconFiles" else { return nil }
+        let app = model.records.first { $0.id == installedBundleID }?.installed
+        let packages = Downloads.this.manifests.filter { $0.package.id == installedBundleID && $0.completed }.map { $0.targetLocation }
+        return AlternateIconReader(bundle: installedBundleID, version: app?.version, build: app?.build, packages: packages)
+    }()
     init(_ model: AppModel, title: String, value: InspectionValue,
          sourceKey: String? = nil, installedBundleID: String? = nil) {
         self.value = value
@@ -322,7 +329,28 @@ final class NativeValues: NativePage {
                 push(NativeInstalledIcon(model, bundleID: installedBundleID, resourceName: value["CFBundleIconName"]?.string))
             }]))
         }
-        sections.append(NativeSection(rows: Self.makeRows(value, owner: self, installedBundleID: installedBundleID)))
+        var rows = Self.makeRows(value, owner: self, installedBundleID: installedBundleID)
+        if let reader = iconReader {
+            switch value {
+            case .object(let fields):
+                for (index, key) in fields.keys.sorted().enumerated() {
+                    guard let child = fields[key] else { continue }
+                    var names = [child["CFBundleIconName"]?.string, key].compactMap { $0 }
+                    if case .array(let files)? = child["CFBundleIconFiles"] {
+                        names += files.compactMap { $0.string }
+                    }
+                    rows[index].alternateIcon = AlternateIconRequest(reader: reader, names: names)
+                }
+            case .array(let files):
+                for (index, file) in files.enumerated() {
+                    if let name = file.string {
+                        rows[index].alternateIcon = AlternateIconRequest(reader: reader, names: [name])
+                    }
+                }
+            default: break
+            }
+        }
+        sections.append(NativeSection(rows: rows))
         return sections
     }
     static func makeRows(_ value: InspectionValue, owner: NativePage, installedBundleID: String? = nil) -> [NativeRow] {
@@ -337,6 +365,10 @@ final class NativeValues: NativePage {
             let title = label ?? key
             let keyLine = label == nil ? "" : key + "\n"
             switch child {
+            case .object(let fields) where fields.isEmpty:
+                return NativeRow(title: title, detail: keyLine + child.text)
+            case .array(let items) where items.isEmpty:
+                return NativeRow(title: title, detail: keyLine + child.text)
             case .object, .array:
                 return NativeRow(title: title, detail: keyLine + child.text, action: { [weak owner] in
                     guard let owner else { return }
@@ -347,8 +379,7 @@ final class NativeValues: NativePage {
                 let sizeKeys = ["StaticDiskUsage", "DynamicDiskUsage", "size", "总字节数", "可用字节数", "字节数", "块大小", "TotalSystemCapacity", "TotalDataCapacity", "AmountDataAvailable", "AmountDataReserved", "BlockSize"]
                 var text = child.text
                 if sizeKeys.contains(key), let bytes = Double(text), bytes >= 0, bytes < Double(Int64.max) { text = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
-                let copied = text
-                return NativeRow(title: title, detail: keyLine + text, action: { UIPasteboard.general.string = copied })
+                return NativeRow(title: title, detail: keyLine + text, copyValue: text)
             }
         }
     }

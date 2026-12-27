@@ -193,6 +193,20 @@ static NSData *SSSystemIconPNG(SSSystemIconImage *image, SSSystemIconDescriptor 
     }
 }
 
+// A missing alternate must never resolve to the application's default icon.
++ (NSData *)alternatePNGForBundleIdentifier:(NSString *)bundleID name:(NSString *)name {
+    if (!name.length) return nil;
+    @try {
+        SSSystemIconResource *resource = SSIconResource(SSBundleIcon(bundleID), name);
+        if (![resource respondsToSelector:@selector(imageForSize:scale:)]) return nil;
+        if ([resource respondsToSelector:@selector(imageName)] && resource.imageName.length &&
+            ![resource.imageName isEqualToString:name]) return nil;
+        return SSSystemIconPNG([resource imageForSize:CGSizeMake(60, 60) scale:3], SSDescriptor(nil));
+    } @catch (NSException *exception) {
+        return nil;
+    }
+}
+
 + (NSData *)PNGForBundleIdentifier:(NSString *)bundleID resourceName:(NSString *)resourceName
                         appearance:(SSIconAppearance)appearance tint:(UIColor *)tint error:(NSError **)error {
     NSString *failure = @"本机系统没有返回可用的图标内容。";

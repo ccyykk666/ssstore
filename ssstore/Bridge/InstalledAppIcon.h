@@ -20,6 +20,8 @@ typedef NS_OPTIONS(NSUInteger, SSIconCapabilities) {
 @interface InstalledAppIcon : NSObject
 + (SSIconCapabilities)capabilitiesForBundleIdentifier:(NSString *)bundleID resourceName:(nullable NSString *)resourceName
     NS_SWIFT_NAME(capabilities(bundleID:resourceName:));
++ (nullable NSData *)alternatePNGForBundleIdentifier:(NSString *)bundleID name:(NSString *)name
+    NS_SWIFT_NAME(alternatePNG(bundleID:name:));
 + (BOOL)isUsablePNG:(NSData *)data NS_SWIFT_NAME(isUsablePNG(_:));
 + (nullable NSData *)PNGForBundleIdentifier:(NSString *)bundleID
                                resourceName:(nullable NSString *)resourceName
