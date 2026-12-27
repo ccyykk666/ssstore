@@ -78,4 +78,25 @@ final class DiagnosticLogTests: XCTestCase {
         XCTAssertTrue(report.contains("https://localhost:5678/app.plist"))
         XCTAssertFalse(report.contains("secret-download-token"))
     }
+
+    func testJournalRelaunchBoundsRedactionAndClear() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var first = try DiagnosticJournal(directory: dir, limit: 1024)
+        for i in 0..<150 { try first.append("step \(i) otp=918273") }
+        try first.append("failure\nBearer private.token\n/var/mobile/Containers/private-name")
+        let url = dir.appendingPathComponent("current.jsonl")
+        let bytes = try Data(contentsOf: url)
+        XCTAssertLessThanOrEqual(bytes.count, 1024)
+        let text = String(decoding: bytes, as: UTF8.self)
+        for secret in ["918273", "private.token", "private-name"] { XCTAssertFalse(text.contains(secret)) }
+        try (bytes + Data("unfinished".utf8)).write(to: url)
+        var next = try DiagnosticJournal(directory: dir)
+        XCTAssertTrue(next.lastSession.last?.contains("failure") == true)
+        XCTAssertTrue(next.lastSession.first?.contains("step 0 ") == false)
+        try next.append("new session")
+        try next.clear()
+        let empty = try DiagnosticJournal(directory: dir)
+        XCTAssertTrue(empty.lastSession.isEmpty)
+    }
 }

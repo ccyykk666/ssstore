@@ -181,6 +181,7 @@ final class AppModel: ObservableObject {
         guard !busy else { return false }
         guard hasPairing else { message = "请先创建或导入 Remote Pairing 配对文件。"; return false }
         busy = true
+        let trace = OperationTrace("inventory")
         activity = "正在读取应用…"
         defer { busy = false; activity = "" }
         let path = pairingURL.path
@@ -212,7 +213,8 @@ final class AppModel: ObservableObject {
             // Merge it before starting version queries, even if a UI callback is queued.
             let apps = try InventoryParser.parse(data)
             merge(apps, origin: "本机读取", complete: true)
-        } catch { records = previousRecords; message = error.localizedDescription; return false }
+            trace.finish("count=\(apps.count) warnings=\(!scanWarning.isEmpty)")
+        } catch { trace.finish("failed", error: error); records = previousRecords; message = error.localizedDescription; return false }
         return true
     }
 
@@ -220,6 +222,8 @@ final class AppModel: ObservableObject {
     /// never starts a query against an old inventory.
     func refreshApps() async {
         guard !busy, !isRefreshingApps else { return }
+        let trace = OperationTrace("refreshApps")
+        defer { trace.finish(refreshCompleted ? "completed" : "incomplete") }
         refreshCompleted = false
         isRefreshingApps = true
         stopRevealingMatches()
@@ -244,6 +248,7 @@ final class AppModel: ObservableObject {
         guard !busy else { throw failure("请等待当前操作完成。") }
         guard traits != nil || hasPairing else { throw failure("请先创建或导入配对文件。") }
         guard !operation.requiresApp || !bundleID.isEmpty else { throw failure("请先选择应用。") }
+        let trace = OperationTrace("inspection \(operation.rawValue)")
         busy = true; activity = "正在读取：\(operation.title)…"
         defer { busy = false; activity = "" }
         let pairingPath = pairingURL.path
@@ -276,8 +281,10 @@ final class AppModel: ObservableObject {
             try encoder.encode(result).write(to: reportURL, options: [.atomic, .completeFileProtection])
             inspectionReceipts[key] = InspectionReceipt(success: true, message: "调用成功", reportPath: reportURL.path)
             saveInspectionReceipts()
+            trace.finish("entries=\(result.entries.count) files=\(result.files.count)")
             return (result, reportURL)
         } catch {
+            trace.finish("failed", error: error)
             logger.warning("Device inspection failed operation=\(operation.rawValue) bundle=\(bundleID) source=\(source ?? operation.rawValue): \(DiagnosticLog.errorDetails(error))")
             inspectionReceipts[key] = InspectionReceipt(success: false, message: error.localizedDescription)
             saveInspectionReceipts()

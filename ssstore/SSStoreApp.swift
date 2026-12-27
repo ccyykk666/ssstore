@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import UpdateCore
 
 @main
@@ -15,6 +16,9 @@ struct SSStoreApplication: App {
         WindowGroup {
             StoreTabs(tabs: tabs)
                 .onAppear { NativeTabs.current = tabs }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    LogManager.shared.write("[warning] [session] memory pressure")
+                }
                 .onOpenURL { url in
                     if url.scheme == "ssstore", url.host == "library",
                        let target = StoreDestination(rawValue: url.lastPathComponent), target != .refresh {
@@ -24,6 +28,7 @@ struct SSStoreApplication: App {
                     }
                 }
                 .onChange(of: phase, initial: true) { old, new in
+                    LogManager.shared.write("[info] [session] phase=\(new)")
                     if old == .active && new != .active {
                         downloads.applicationWillResignActive(UIApplication.shared)
                     }

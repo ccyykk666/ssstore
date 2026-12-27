@@ -158,6 +158,7 @@ class NativePage: NSObject, ObservableObject {
     func enter(_ path: PagePath<NativePage>) {
         route = path
         visible = true
+        LogManager.shared.write("[info] [screen] \(String(describing: type(of: self)))")
         changes = model.objectWillChange.sink { [weak self] _ in self?.scheduleReload() }
         if !loaded { loaded = true; prepare() }
         reload()
@@ -233,8 +234,11 @@ class NativePage: NSObject, ObservableObject {
     func run(_ action: @escaping () async throws -> Void) {
         guard !working else { return }
         working = true; reload()
+        let trace = OperationTrace(String(describing: type(of: self)))
         Task { [weak self] in
-            do { try await action() } catch { self?.alert(error.localizedDescription) }
+            do { try await action(); trace.finish() }
+            catch is CancellationError { trace.finish("cancelled") }
+            catch { trace.finish("failed", error: error); self?.alert(error.localizedDescription) }
             self?.working = false; self?.reload()
         }
     }

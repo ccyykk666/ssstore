@@ -2,6 +2,7 @@ import SwiftUI
 import Combine
 import UpdateCore
 import QuickLook
+import UniformTypeIdentifiers
 
 @MainActor
 final class NativeFileContents: NativePage {
@@ -64,10 +65,24 @@ struct FileScreen: View {
     }
 }
 
+private struct LogDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.plainText]
+    let text: String
+    init(_ text: String) { self.text = text }
+    init(configuration: ReadConfiguration) throws {
+        text = String(decoding: configuration.file.regularFileContents ?? Data(), as: UTF8.self)
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
 struct LogScreen: View {
     @ObservedObject var page: NativeLogs
     @State private var text = ""
     @State private var copied = false
+    @State private var exporting = false
+    @State private var clearing = false
     var body: some View {
         ScrollView {
             Text(verbatim: text).font(.system(.footnote, design: .monospaced))
@@ -76,15 +91,32 @@ struct LogScreen: View {
         .defaultScrollAnchor(.bottom)
         .toolbar {
             Menu {
-                Picker("筛选", selection: $page.logFilter) {
-                    ForEach(["全部", "错误与警告", "账户", "下载", "安装", "回环"], id: \.self) { Text($0) }
+                Picker("运行记录", selection: $page.previousSession) {
+                    Text("本次运行").tag(false)
+                    Text("上次运行").tag(true)
                 }
+                Picker("筛选", selection: $page.logFilter) {
+                    ForEach(["全部", "错误与警告", "账户", "下载", "安装", "回环", "设备", "图标", "崩溃与卡顿"], id: \.self) { Text($0) }
+                }
+                Button("导出日志", systemImage: "doc.text") { exporting = true }
+                ShareLink(item: text) { Label("分享日志", systemImage: "square.and.arrow.up") }
+                Button("清空日志", systemImage: "trash", role: .destructive) { clearing = true }
             } label: { Label("筛选", systemImage: "line.3.horizontal.decrease.circle") }
             Button("复制日志", systemImage: copied ? "checkmark" : "doc.on.doc") {
                 UIPasteboard.general.string = page.snapshot()
                 copied = true
             }
         }
+        .fileExporter(isPresented: $exporting, document: LogDocument(text), contentType: .plainText, defaultFilename: "ssstore-log.txt") { result in
+            if case .failure = result { page.alert("日志导出失败") }
+        }
+        .confirmationDialog("清空两次运行的日志？", isPresented: $clearing, titleVisibility: .visible) {
+            Button("清空", role: .destructive) {
+                do { try LogManager.shared.clear() } catch { page.alert("未能清空日志") }
+                text = page.snapshot()
+            }
+        }
+        .onChange(of: page.previousSession) { _, _ in text = page.snapshot() }
         .sensoryFeedback(.success, trigger: copied) { _, new in new }
         .task(id: copied) {
             guard copied else { return }
@@ -93,6 +125,6 @@ struct LogScreen: View {
         }
         .onChange(of: page.logFilter, initial: true) { _, _ in text = page.snapshot() }
         .onReceive(NotificationCenter.default.publisher(for: LogManager.didChange)
-            .throttle(for: .milliseconds(150), scheduler: RunLoop.main, latest: true)) { _ in text = page.snapshot() }
+            .throttle(for: .milliseconds(150), scheduler: RunLoop.main, latest: true)) { _ in if !page.previousSession { text = page.snapshot() } }
     }
 }

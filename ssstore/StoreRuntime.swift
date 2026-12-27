@@ -32,6 +32,7 @@ enum StoreRuntime {
         ImageCache.default.diskStorage.config.sizeLimit = 8 * 1024 * 1024
         URLCache.shared.memoryCapacity = min(URLCache.shared.memoryCapacity, 4 * 1024 * 1024)
         LoggingSystem.bootstrap { LogManagerHandler(label: $0) }
+        AppDiagnostics.shared.start()
         APLogger.verbose = false
         APLogger.logger = Logger(label: "dev.personal.ssstore.applepackage")
         _ = documentsDirectory

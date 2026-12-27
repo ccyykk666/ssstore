@@ -193,10 +193,12 @@ class NativeText: NativePage {
 @MainActor
 final class NativeLogs: NativePage {
     @Published var logFilter = "全部"
+    @Published var previousSession = false
     init(_ model: AppModel) { super.init(model, title: "日志") }
     private func report(_ messages: [String]) -> String {
         let keywords = ["错误与警告": ["[error]", "[warning]", "[critical]"], "账户": ["auth ", "authentication"],
-                        "下载": ["download"], "安装": ["install"], "回环": ["loopback"]]
+                        "下载": ["download"], "安装": ["install"], "回环": ["loopback", "vpn"], "设备": ["inspection", "inventory", "pairing"],
+                        "图标": ["[icon]"], "崩溃与卡顿": ["[metrics]"]]
         let visible = keywords[logFilter].map { keys in
             messages.filter { message in keys.contains { message.localizedCaseInsensitiveContains($0) } }
         } ?? messages
@@ -204,9 +206,10 @@ final class NativeLogs: NativePage {
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
             build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
             system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
-            device: UIDevice.current.model, capacity: LogManager.maxMessages)
+            device: UIDevice.current.model, capacity: LogManager.maxMessages,
+            session: previousSession ? "上次运行" : "本次运行")
     }
-    func snapshot() -> String { report(LogManager.shared.getMessages()) }
+    func snapshot() -> String { report(LogManager.shared.getMessages(previous: previousSession)) }
 }
 
 @MainActor
@@ -306,12 +309,14 @@ final class NativeValues: NativePage {
     let value: InspectionValue
     let sourceKey: String?
     let installedBundleID: String?
+    private var sourceVersion: String?
+    private var sourceBuild: String?
     private lazy var iconReader: AlternateIconReader? = {
         guard let installedBundleID, let key = sourceKey?.split(separator: "~").first,
               key == "CFBundleAlternateIcons" || key == "CFBundleIconFiles" else { return nil }
         let app = model.records.first { $0.id == installedBundleID }?.installed
         let packages = Downloads.this.manifests.filter { $0.package.id == installedBundleID && $0.completed }.map { $0.targetLocation }
-        return AlternateIconReader(bundle: installedBundleID, version: app?.version, build: app?.build, packages: packages)
+        return AlternateIconReader(bundle: installedBundleID, version: sourceVersion ?? app?.version, build: sourceBuild ?? app?.build, packages: packages)
     }()
     init(_ model: AppModel, title: String, value: InspectionValue,
          sourceKey: String? = nil, installedBundleID: String? = nil) {
@@ -371,8 +376,11 @@ final class NativeValues: NativePage {
             case .object, .array:
                 return NativeRow(title: title, detail: keyLine + child.text, action: { [weak owner] in
                     guard let owner else { return }
-                    owner.push(NativeValues(owner.model, title: title, value: child, sourceKey: key,
-                                            installedBundleID: installedBundleID))
+                    let page = NativeValues(owner.model, title: title, value: child, sourceKey: key,
+                                            installedBundleID: installedBundleID)
+                    page.sourceVersion = child["CFBundleShortVersionString"]?.string ?? value["CFBundleShortVersionString"]?.string ?? (owner as? NativeValues)?.sourceVersion
+                    page.sourceBuild = child["CFBundleVersion"]?.string ?? value["CFBundleVersion"]?.string ?? (owner as? NativeValues)?.sourceBuild
+                    owner.push(page)
                 })
             default:
                 let sizeKeys = ["StaticDiskUsage", "DynamicDiskUsage", "size", "总字节数", "可用字节数", "字节数", "块大小", "TotalSystemCapacity", "TotalDataCapacity", "AmountDataAvailable", "AmountDataReserved", "BlockSize"]

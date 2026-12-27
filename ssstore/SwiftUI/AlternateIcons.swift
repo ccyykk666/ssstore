@@ -19,6 +19,8 @@ actor AlternateIconReader {
     private var archive: Archive?
     private var entries: [String: Entry] = [:]
     private var searched = false
+    private var unavailable = "no-matching-ipa"
+    private let trace = UUID().uuidString.prefix(8)
 
     init(bundle: String, version: String?, build: String?, packages: [URL]) {
         self.bundle = bundle
@@ -32,39 +34,70 @@ actor AlternateIconReader {
             !name.isEmpty && name.utf8.count <= 512 && !name.hasPrefix("/") && !name.contains("\\")
                 && !name.split(separator: "/").contains(where: { $0 == ".." || $0 == "." })
         }
+        let started = ProcessInfo.processInfo.systemUptime
+        var outcome = "invalid-name"
+        defer {
+            if !Task.isCancelled {
+                let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                let level = outcome.hasPrefix("ok") ? "info" : "warning"
+                LogManager.shared.write("[\(level)] [icon] [\(trace)] candidates=\(valid.count) nested=\(valid.contains { $0.contains("/") }) result=\(outcome) elapsedMs=\(elapsed)")
+            }
+        }
         for name in valid {
             guard !Task.isCancelled else { return nil }
-            if let data = InstalledAppIcon.alternatePNG(bundleID: bundle, name: name) { return data }
+            if let data = InstalledAppIcon.alternatePNG(bundleID: bundle, name: name) { outcome = "ok-system"; return data }
         }
         guard !valid.isEmpty else { return nil }
         if !searched { locatePackage() }
-        guard let archive else { return nil }
+        guard let archive else { outcome = "system-miss/" + unavailable; return nil }
+        outcome = "ipa-resource-missing"
         for name in valid {
             let base = name.lowercased().hasSuffix(".png") ? String(name.dropLast(4)) : name
-            for suffix in ["@3x", "@2x", "", "@3x~iphone", "@2x~iphone", "@2x~ipad", "~ipad"] {
+            for suffix in ["@3x~iphone", "@3x", "@2x~iphone", "@2x", "~iphone", "", "@2x~ipad", "~ipad"] {
                 guard !Task.isCancelled else { return nil }
-                if let entry = entries[base + suffix + ".png"], let data = try? png(entry, in: archive) {
-                    return data
-                }
+                guard let entry = entries[(base + suffix + ".png").lowercased()] else { continue }
+                do {
+                    if let data = try png(entry, in: archive) { outcome = "ok-ipa"; return data }
+                    outcome = "ipa-invalid-image"
+                } catch { outcome = "ipa-read-error-\((error as NSError).code)" }
             }
         }
         return nil
     }
 
+    func failureMessage() -> String {
+        if archive != nil { return "安装包中没有可读取的对应图片。" }
+        if unavailable == "missing-build" { return "未获取到构建号，请刷新本机应用后重试。" }
+        return "系统未提供此图标。可下载或导入与本机版本和构建号一致的 IPA 后重新打开。"
+    }
+
     private func locatePackage() {
-        guard let version, !version.isEmpty, let build, !build.isEmpty else { searched = true; return }
+        let version = version ?? ""
+        let build = build ?? ""
+        guard !build.isEmpty else { unavailable = "missing-build"; searched = true; return }
         let imported = (try? FileManager.default.contentsOfDirectory(at: IPAFile.directory,
             includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
-        for url in packages + imported where url.pathExtension.lowercased() == "ipa" {
+        let candidates = (packages + imported).filter { $0.pathExtension.lowercased() == "ipa" }
+        var unreadable = 0
+        var mismatched = 0
+        if candidates.isEmpty { unavailable = "no-local-ipa" }
+        defer {
+            if searched {
+                LogManager.shared.write("[info] [icon] [\(trace)] localPackages=\(candidates.count) unreadable=\(unreadable) versionMismatch=\(mismatched) indexedPNG=\(entries.count)")
+            }
+        }
+        for url in candidates {
             guard !Task.isCancelled else { return }
-            guard let file = try? IPAFile.read(url), file.bundle == bundle, file.version == version, file.build == build,
-                  let zip = try? Archive(url: url, accessMode: .read),
+            guard let file = try? IPAFile.read(url) else { unreadable += 1; continue }
+            guard file.bundle == bundle else { continue }
+            guard file.build == build, version.isEmpty || file.version == version else { mismatched += 1; continue }
+            guard let zip = try? Archive(url: url, accessMode: .read),
                   let info = zip.first(where: { StoreDownloadProtocol.isMainInfoPlist($0.path) }) else { continue }
             let root = String(info.path.dropLast("Info.plist".count))
             var index: [String: Entry] = [:]
-            for item in zip where item.type == .file && item.path.hasPrefix(root) && item.path.hasSuffix(".png") {
+            for item in zip where item.type == .file && item.path.hasPrefix(root) && item.path.lowercased().hasSuffix(".png") {
                 guard !Task.isCancelled else { return }
-                index[String(item.path.dropFirst(root.count))] = item
+                index[String(item.path.dropFirst(root.count)).lowercased()] = item
             }
             archive = zip
             entries = index
@@ -100,6 +133,8 @@ private struct IconPNG: Transferable {
 struct AlternateIconThumbnail: View {
     let request: AlternateIconRequest
     @State private var data: Data?
+    @State private var reason = ""
+    @State private var showReason = false
     @State private var finished = false
     @State private var preview = false
     @State private var saving = false
@@ -140,8 +175,14 @@ struct AlternateIconThumbnail: View {
                     }
                 }
             } else if finished {
-                Image(systemName: "photo").foregroundStyle(.secondary)
-                    .accessibilityLabel("未找到可预览的图标")
+                Button { showReason = true } label: {
+                    Image(systemName: "photo").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("查看图标读取失败原因")
+                .alert("无法预览图标", isPresented: $showReason) {
+                    Button("好", role: .cancel) {}
+                } message: { Text(reason) }
             } else {
                 ProgressView()
             }
@@ -151,6 +192,7 @@ struct AlternateIconThumbnail: View {
             guard !finished else { return }
             let result = await request.reader.image(names: request.names)
             guard !Task.isCancelled else { return }
+            if result == nil { reason = await request.reader.failureMessage() }
             data = result
             finished = true
         }
