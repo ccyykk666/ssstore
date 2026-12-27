@@ -233,7 +233,6 @@ final class NativeInspection: NativePage {
     init(_ model: AppModel, operation: InspectionOperation, bundle: String = "", path: String = "/", source: String? = nil) { self.operation = operation; self.bundle = bundle; self.path = path; self.source = source; super.init(model, title: operation.title) }
     override func rows() -> [NativeSection] {
         var controls: [NativeRow] = []
-        if !operation.note.isEmpty { controls.append(NativeRow(title: operation.note)) }
         if operation.requiresApp {
             controls.append(NativeRow(title: "应用", detail: model.records.first(where: { $0.id == bundle })?.installed.name ?? (bundle.isEmpty ? "请选择" : bundle), action: { [weak self] in guard let self else { return }; let include = UserDefaults.standard.bool(forKey: "includeSystemApps"); let apps = model.records.filter { include || !$0.installed.isSystem }; let picker = NativeChoices(model, title: "选择应用", items: apps.map { ($0.id, $0.installed.name) }) { [weak self] in self?.bundle = $0; self?.result = nil; self?.reload() }; picker.compact = true; picker.icons = Dictionary(uniqueKeysWithValues: apps.compactMap { record in self.model.localIconURL(for: record.installed).map { (record.id, $0) } }); push(picker) }))
         }

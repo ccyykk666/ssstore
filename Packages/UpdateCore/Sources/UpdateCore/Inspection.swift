@@ -80,17 +80,6 @@ public enum InspectionOperation: String, CaseIterable, Identifiable, Hashable, S
         case .companion: return "com.apple.companion_proxy.shim.remote"
         }
     }
-    public var note: String {
-        switch self {
-        case .services: return "列出广播的服务及端口，不代表已获访问权限。"
-        case .probe: return "仅测试连接，不代表可以读取数据。"
-        case .appCapabilities: return "应用声明的能力，不代表实际隐私授权。"
-        case .appStorage, .allStorage: return "统计可能较慢。动态占用不等于可清理缓存。"
-        case .profiles: return "解析描述文件，不验证证书信任或撤销状态。"
-        case .iconMetrics: return "读取图标网格参数，不包含完整主屏幕布局。"
-        default: return ""
-        }
-    }
     public static var menu: [Self] { allCases.filter { !$0.isFileHelper } }
     public static var groups: [String] { menu.reduce(into: []) { if !$0.contains($1.group) { $0.append($1.group) } } }
 }

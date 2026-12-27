@@ -217,7 +217,7 @@ static void IFreeStrings(char **strings, size_t count) {
                 }
                 [rows addObject:row];
             }
-            value = rows; message = @"描述文件有效期不代表证书有效期；未验证证书信任或撤销状态。";
+            value = rows;
         }
         else if ([@[@"icon", @"homeWallpaper", @"lockWallpaper", @"iconMetrics", @"orientation"] containsObject:op]) {
             IdeviceFfiError *failure = CONNECT(springboard_services, spring);
